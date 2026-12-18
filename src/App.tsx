@@ -4,19 +4,24 @@ import { HandheldConsole, VirtualPadState } from './components/HandheldConsole';
 import { SidePanels } from './components/SidePanels';
 import { CpuController } from './game/cpuAi';
 import { GameEngine, createEmptyInput } from './game/engine';
-import { PixelRenderer, LcdMenuState } from './game/renderer';
+import { fuseRoms } from './game/fusion';
+import { GAME_ROMS, GAME_ROM_MAP } from './game/gameRoms';
+import { LcdMenuState, PixelRenderer } from './game/renderer';
 import { ROM_MODULES } from './game/roms';
 import { loadSettings, saveSettings } from './game/settings';
 import {
   CpuDifficulty,
   FIXED_DT,
+  FusionCombinationRecord,
+  GameRomId,
   GameSettings,
   GameSnapshot,
   MapId,
   PlayerInput,
-  ROUNDS_TO_WIN,
   ROM_CHANGE_DURATION_SEC,
   RomId,
+  SERVER_DT,
+  SERVER_TICK_MS,
 } from './game/types';
 import { socketClient } from './network/socketClient';
 import type { OpenRoomSummary, RoomStatePayload } from './server/roomManager';
@@ -27,10 +32,37 @@ const TITLE_ITEMS = [
   'LINK BATTLE',
   'CPU BATTLE',
   'LOCAL BATTLE',
-  'ROM LAB',
-  'ROM LIBRARY',
+  'GENRE FUSION',
+  'RANDOM FUSION',
+  'FUSION LAB',
+  'GAME ROM LIBRARY',
+  'RULE ROM LIBRARY',
   'SETTINGS',
 ];
+
+const FAVORITES_KEY = 'rommix_v2_favorites';
+const HISTORY_KEY = 'rommix_v2_history';
+
+function loadStoredRecords(key: string): FusionCombinationRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredRecords(key: string, list: FusionCombinationRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const EMPTY_PAD: VirtualPadState = {
   left: false,
@@ -46,18 +78,26 @@ const EMPTY_PAD: VirtualPadState = {
 export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [mode, setMode] = useState<PlayMode>('NONE');
+  const [selectedGameRom, setSelectedGameRom] = useState<GameRomId>('GAME_001');
   const [selectedMap, setSelectedMap] = useState<MapId>('CLASSIC_ARENA');
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('NORMAL');
+  const [genreFusionOpponent, setGenreFusionOpponent] = useState<'CPU' | 'LOCAL'>('CPU');
 
   // Local/CPU/Lab ROM selection state
   const [p1Rom, setP1Rom] = useState<RomId>('ROM_001');
   const [p2Rom, setP2Rom] = useState<RomId>('ROM_002');
   const [localSelectTurn, setLocalSelectTurn] = useState<1 | 2>(1);
 
-  // ROM Lab state
+  // ROM Lab state & history/favorites
   const [labHp, setLabHp] = useState<number>(3);
   const [labHasCpu, setLabHasCpu] = useState<boolean>(true);
   const [labShowHitboxes, setLabShowHitboxes] = useState<boolean>(false);
+  const [favorites, setFavorites] = useState<FusionCombinationRecord[]>(() =>
+    loadStoredRecords(FAVORITES_KEY)
+  );
+  const [history, setHistory] = useState<FusionCombinationRecord[]>(() =>
+    loadStoredRecords(HISTORY_KEY)
+  );
 
   // Online Link Battle state
   const [playerName, setPlayerName] = useState<string>('PLAYER');
@@ -100,6 +140,8 @@ export default function App() {
   modeRef.current = mode;
   const roomStateRef = useRef(roomState);
   roomStateRef.current = roomState;
+  const selectedGameRomRef = useRef(selectedGameRom);
+  selectedGameRomRef.current = selectedGameRom;
 
   const lcdMenuRef = useRef<LcdMenuState>({
     screen: 'BOOT',
@@ -107,6 +149,10 @@ export default function App() {
     cursor: 0,
     subCursor: 0,
     titleItems: TITLE_ITEMS,
+    gameCursor: 0,
+    selectedGameRom: 'GAME_001',
+    gameSelectMode: 'HOST',
+    gameVotes: [null, null],
     romCursor: 0,
     selectedSlot1: 'ROM_001',
     selectedSlot2: 'ROM_002',
@@ -131,6 +177,30 @@ export default function App() {
   const offlinePhaseTimerRef = useRef<number>(0);
   const romChangeLoserRef = useRef<0 | 1 | 'BOTH' | null>(null);
 
+  const pushHistory = useCallback((gameRomId: GameRomId, r1: RomId, r2: RomId) => {
+    const fused = fuseRoms(r1, r2, [], gameRomId);
+    const rec: FusionCombinationRecord = {
+      gameRomId,
+      rule1: r1,
+      rule2: r2,
+      title: fused.generatedTitle,
+      timestamp: Date.now(),
+    };
+    setHistory((prev) => {
+      if (
+        prev[0] &&
+        prev[0].gameRomId === rec.gameRomId &&
+        prev[0].rule1 === rec.rule1 &&
+        prev[0].rule2 === rec.rule2
+      ) {
+        return prev;
+      }
+      const next = [rec, ...prev].slice(0, 12);
+      saveStoredRecords(HISTORY_KEY, next);
+      return next;
+    });
+  }, []);
+
   const updateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -143,13 +213,12 @@ export default function App() {
 
   // Boot sequence timer
   useEffect(() => {
-    let start = performance.now();
+    const start = performance.now();
     let chimed = false;
     const id = window.setInterval(() => {
       const elapsed = (performance.now() - start) / 1400;
       if (elapsed >= 0.65 && !chimed) {
         chimed = true;
-        // Sound unlocks on first interaction; safe attempt
         soundEngine.playBootChime();
       }
       if (elapsed >= 1) {
@@ -207,15 +276,32 @@ export default function App() {
         }
       },
       onRoomState: (state) => {
+        const prevPhase = roomStateRef.current?.phase;
         setRoomState(state);
         setMode('LINK');
+        setSelectedGameRom(state.gameRomId);
+
         const m = lcdMenuRef.current;
         m.viewerId = state.mySlot;
         m.roomCode = state.roomCode;
+        m.selectedGameRom = state.gameRomId;
+        m.gameSelectMode = state.gameSelectMode;
+        m.gameVotes = state.gameVotes;
+        const gIdx = GAME_ROMS.findIndex((g) => g.id === state.gameRomId);
+        if (gIdx >= 0) m.gameCursor = gIdx;
+
         m.selectedSlot1 = state.participants[0]?.selectedRom ?? null;
         m.selectedSlot2 = state.participants[1]?.selectedRom ?? null;
         m.slot1Locked = state.participants[0]?.romLocked ?? false;
         m.slot2Locked = state.participants[1]?.romLocked ?? false;
+
+        // Sync local romCursor to player's actual selectedRom on entering select/change
+        const myRom = state.participants[state.mySlot]?.selectedRom;
+        if (myRom && (prevPhase !== state.phase)) {
+          const rIdx = ROM_MODULES.findIndex((r) => r.id === myRom);
+          if (rIdx >= 0) m.romCursor = rIdx;
+        }
+
         m.countdownNum = state.countdownSec;
         m.romChangeTimer = state.romChangeTimer;
         m.romChangeTargetPlayer = state.romChangeEligible;
@@ -225,14 +311,25 @@ export default function App() {
           m.screen = 'LINK_MENU';
           setMenuScreen('LINK_MENU');
           soundEngine.startBgm('TITLE');
+        } else if (state.phase === 'GAME_SELECT') {
+          m.screen = 'GAME_SELECT';
+          setMenuScreen('GAME_SELECT');
         } else if (state.phase === 'ROM_SELECT') {
           m.screen = 'ROM_SELECT';
           setMenuScreen('ROM_SELECT');
         } else if (state.phase === 'FUSION') {
+          const s1 = state.participants[0]?.selectedRom ?? 'ROM_001';
+          const s2 = state.participants[1]?.selectedRom ?? 'ROM_002';
+          const fused = fuseRoms(s1, s2, [], state.gameRomId);
+          m.fusionGeneratedTitle = fused.generatedTitle;
+          m.fusionVictoryText = fused.victoryDescription;
+          if (prevPhase !== 'FUSION') {
+            m.fusionProgress = 0;
+            soundEngine.playFusionComplete();
+            pushHistory(state.gameRomId, s1, s2);
+          }
           m.screen = 'FUSION';
-          m.fusionProgress = 0;
           setMenuScreen('FUSION');
-          soundEngine.playFusionComplete();
         } else if (state.phase === 'COUNTDOWN') {
           m.screen = 'COUNTDOWN';
           setMenuScreen('COUNTDOWN');
@@ -266,7 +363,7 @@ export default function App() {
       },
     });
     return () => socketClient.disconnect();
-  }, []);
+  }, [playerName, pushHistory]);
 
   const navigateScreen = useCallback((scr: LcdMenuState['screen']) => {
     lcdMenuRef.current.screen = scr;
@@ -291,14 +388,26 @@ export default function App() {
   }, [navigateScreen]);
 
   const startOfflineFusion = useCallback(
-    (slot1: RomId, slot2: RomId, targetMode: 'CPU' | 'LOCAL' | 'LAB', round = 1, roundsWon: [number, number] = [0, 0]) => {
+    (
+      slot1: RomId,
+      slot2: RomId,
+      targetMode: 'CPU' | 'LOCAL' | 'LAB',
+      round = 1,
+      roundsWon: [number, number] = [0, 0],
+      gameRomOverride?: GameRomId
+    ) => {
+      const activeGameRom = gameRomOverride ?? selectedGameRomRef.current;
+      const defaultRounds = GAME_ROM_MAP[activeGameRom]?.defaultRoundsToWin ?? 1;
+
       if (!localEngineRef.current || round === 1) {
         localEngineRef.current = new GameEngine({
+          gameRomId: activeGameRom,
           mapId: selectedMap,
           slot1,
           slot2,
           round,
           roundsWon,
+          roundsToWin: defaultRounds,
           p1Name: 'P1',
           p2Name: targetMode === 'CPU' ? `CPU-${cpuDifficulty}` : targetMode === 'LAB' ? (labHasCpu ? 'CPU-LAB' : 'DUMMY') : 'P2',
           p1Cpu: false,
@@ -312,7 +421,9 @@ export default function App() {
         localEngineRef.current.resetForNextRound(slot1, slot2);
       }
 
+      const fused = fuseRoms(slot1, slot2, [], activeGameRom);
       const m = lcdMenuRef.current;
+      m.selectedGameRom = activeGameRom;
       m.selectedSlot1 = slot1;
       m.selectedSlot2 = slot2;
       m.slot1Locked = true;
@@ -320,6 +431,10 @@ export default function App() {
       m.isLocalSplitMode = targetMode === 'LOCAL';
       m.showHitboxes = targetMode === 'LAB' ? labShowHitboxes : false;
       m.fusionProgress = 0;
+      m.fusionGeneratedTitle = fused.generatedTitle;
+      m.fusionVictoryText = fused.victoryDescription;
+
+      pushHistory(activeGameRom, slot1, slot2);
 
       if (targetMode === 'LAB') {
         m.screen = 'BATTLE';
@@ -328,77 +443,108 @@ export default function App() {
         soundEngine.playFusionComplete();
         soundEngine.startBgm('BATTLE');
       } else {
-        offlinePhaseTimerRef.current = 2.0;
+        offlinePhaseTimerRef.current = 2.2;
         m.screen = 'FUSION';
         setMenuScreen('FUSION');
         soundEngine.playFusionComplete();
       }
     },
-    [cpuDifficulty, labHasCpu, labHp, labShowHitboxes, selectedMap]
+    [cpuDifficulty, labHasCpu, labHp, labShowHitboxes, pushHistory, selectedMap]
   );
 
-  const lockCurrentRomSelection = useCallback(() => {
-    const curMode = modeRef.current;
-    const m = lcdMenuRef.current;
-    const chosen = ROM_MODULES[m.romCursor]?.id ?? p1Rom;
+  // CRITICAL BUG FIX: honor explicitRomId OR current participant.selectedRom OR synced cursor — NEVER blindly default to ROM_001!
+  const lockCurrentRomSelection = useCallback(
+    (explicitRomId?: RomId) => {
+      const curMode = modeRef.current;
+      const m = lcdMenuRef.current;
 
-    if (curMode === 'LINK') {
-      socketClient.selectRom(chosen, true);
-      return;
-    }
+      if (curMode === 'LINK') {
+        const rs = roomStateRef.current;
+        const mySlot = rs?.mySlot ?? 0;
+        const serverCurrent = rs?.participants[mySlot]?.selectedRom as RomId | null;
+        const chosen =
+          explicitRomId ??
+          serverCurrent ??
+          ROM_MODULES[m.romCursor]?.id ??
+          'ROM_001';
+        const idx = ROM_MODULES.findIndex((r) => r.id === chosen);
+        if (idx >= 0) m.romCursor = idx;
+        socketClient.selectRom(chosen, true);
+        return;
+      }
 
-    if (m.screen === 'ROM_SELECT') {
-      if (curMode === 'CPU') {
-        const cpuPick = ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
-        setP1Rom(chosen);
-        setP2Rom(cpuPick);
-        startOfflineFusion(chosen, cpuPick, 'CPU', 1, [0, 0]);
-      } else if (curMode === 'LOCAL') {
-        if (localSelectTurn === 1) {
+      const chosen =
+        explicitRomId ??
+        ROM_MODULES[m.romCursor]?.id ??
+        (localSelectTurn === 2 && curMode === 'LOCAL' ? p2Rom : p1Rom);
+
+      if (m.screen === 'ROM_SELECT') {
+        if (curMode === 'CPU') {
+          const cpuPick = ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
           setP1Rom(chosen);
-          m.selectedSlot1 = chosen;
-          m.slot1Locked = true;
-          setLocalSelectTurn(2);
-          soundEngine.playEvent('select');
-        } else {
+          setP2Rom(cpuPick);
+          startOfflineFusion(chosen, cpuPick, 'CPU', 1, [0, 0]);
+        } else if (curMode === 'LOCAL') {
+          if (localSelectTurn === 1) {
+            setP1Rom(chosen);
+            m.selectedSlot1 = chosen;
+            m.slot1Locked = true;
+            setLocalSelectTurn(2);
+            soundEngine.playEvent('select');
+          } else {
+            const firstSlot = (m.selectedSlot1 ?? p1Rom) as RomId;
+            setP2Rom(chosen);
+            m.selectedSlot2 = chosen;
+            m.slot2Locked = true;
+            setLocalSelectTurn(1);
+            startOfflineFusion(firstSlot, chosen, 'LOCAL', 1, [0, 0]);
+          }
+        }
+      } else if (m.screen === 'ROM_CHANGE') {
+        const loser = romChangeLoserRef.current;
+        let next1 = (m.selectedSlot1 ?? p1Rom) as RomId;
+        let next2 = (m.selectedSlot2 ?? p2Rom) as RomId;
+        if (loser === 0) {
+          next1 = chosen;
+          setP1Rom(chosen);
+        } else if (loser === 1) {
+          next2 = chosen;
           setP2Rom(chosen);
-          m.selectedSlot2 = chosen;
-          m.slot2Locked = true;
+        } else if (loser === 'BOTH') {
+          if (curMode === 'LOCAL' && localSelectTurn === 1) {
+            setP1Rom(chosen);
+            m.selectedSlot1 = chosen;
+            m.slot1Locked = true;
+            setLocalSelectTurn(2);
+            return;
+          }
+          next1 = curMode === 'LOCAL' ? next1 : chosen;
+          next2 = curMode === 'LOCAL' ? chosen : ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
+          setP1Rom(next1);
+          setP2Rom(next2);
           setLocalSelectTurn(1);
-          startOfflineFusion(p1Rom, chosen, 'LOCAL', 1, [0, 0]);
         }
+        const nextRound = (localEngineRef.current?.round ?? 1) + 1;
+        const rw = localEngineRef.current?.roundsWon ?? [0, 0];
+        startOfflineFusion(next1, next2, curMode === 'LOCAL' ? 'LOCAL' : 'CPU', nextRound, rw);
       }
-    } else if (m.screen === 'ROM_CHANGE') {
-      const loser = romChangeLoserRef.current;
-      let next1 = p1Rom;
-      let next2 = p2Rom;
-      if (loser === 0) {
-        next1 = chosen;
-        setP1Rom(chosen);
-      } else if (loser === 1) {
-        next2 = chosen;
-        setP2Rom(chosen);
-      } else if (loser === 'BOTH') {
-        if (curMode === 'LOCAL' && localSelectTurn === 1) {
-          setP1Rom(chosen);
-          m.selectedSlot1 = chosen;
-          m.slot1Locked = true;
-          setLocalSelectTurn(2);
-          return;
-        }
-        next1 = curMode === 'LOCAL' ? p1Rom : chosen;
-        next2 = curMode === 'LOCAL' ? chosen : ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
-        setP1Rom(next1);
-        setP2Rom(next2);
-        setLocalSelectTurn(1);
-      }
-      const nextRound = (localEngineRef.current?.round ?? 1) + 1;
-      const rw = localEngineRef.current?.roundsWon ?? [0, 0];
-      startOfflineFusion(next1, next2, curMode === 'LOCAL' ? 'LOCAL' : 'CPU', nextRound, rw);
-    }
-  }, [localSelectTurn, p1Rom, p2Rom, startOfflineFusion]);
+    },
+    [localSelectTurn, p1Rom, p2Rom, startOfflineFusion]
+  );
 
-  // Menu navigation handler for D-pad / A / B / START
+  const triggerRandomFusion = useCallback(() => {
+    soundEngine.unlock();
+    const g = GAME_ROMS[Math.floor(Math.random() * GAME_ROMS.length)].id;
+    const r1 = ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
+    const r2 = ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
+    setSelectedGameRom(g);
+    setP1Rom(r1);
+    setP2Rom(r2);
+    setMode('CPU');
+    localEngineRef.current = null;
+    startOfflineFusion(r1, r2, 'CPU', 1, [0, 0], g);
+  }, [startOfflineFusion]);
+
   const handleMenuInput = useCallback(
     (pressed: VirtualPadState) => {
       const m = lcdMenuRef.current;
@@ -426,14 +572,61 @@ export default function App() {
           } else if (choice === 'LOCAL BATTLE') {
             setMode('LOCAL');
             navigateScreen('LOCAL_SETUP');
-          } else if (choice === 'ROM LAB') {
+          } else if (choice === 'GENRE FUSION') {
+            setMode('CPU');
+            navigateScreen('GENRE_FUSION');
+          } else if (choice === 'RANDOM FUSION') {
+            triggerRandomFusion();
+          } else if (choice === 'FUSION LAB') {
             setMode('LAB');
             navigateScreen('ROM_LAB_SETUP');
-          } else if (choice === 'ROM LIBRARY') {
+          } else if (choice === 'GAME ROM LIBRARY') {
+            navigateScreen('GAME_LIBRARY');
+          } else if (choice === 'RULE ROM LIBRARY') {
             navigateScreen('ROM_LIBRARY');
           } else if (choice === 'SETTINGS') {
             navigateScreen('SETTINGS');
           }
+        }
+        return;
+      }
+
+      if (m.screen === 'GAME_SELECT') {
+        if (pressed.left) {
+          m.gameCursor = (m.gameCursor - 1 + GAME_ROMS.length) % GAME_ROMS.length;
+          soundEngine.playEvent('select');
+        }
+        if (pressed.right) {
+          m.gameCursor = (m.gameCursor + 1) % GAME_ROMS.length;
+          soundEngine.playEvent('select');
+        }
+        if (pressed.up) {
+          m.gameCursor = (m.gameCursor - 5 + GAME_ROMS.length) % GAME_ROMS.length;
+          soundEngine.playEvent('select');
+        }
+        if (pressed.down) {
+          m.gameCursor = (m.gameCursor + 5) % GAME_ROMS.length;
+          soundEngine.playEvent('select');
+        }
+        const pickedGame = GAME_ROMS[m.gameCursor];
+        if (pickedGame) {
+          m.selectedGameRom = pickedGame.id;
+          setSelectedGameRom(pickedGame.id);
+          if (modeRef.current === 'LINK') {
+            socketClient.selectGameRom(pickedGame.id, false);
+          }
+        }
+        if (pressed.a || pressed.start) {
+          if (modeRef.current === 'LINK' && pickedGame) {
+            socketClient.selectGameRom(pickedGame.id, true);
+          } else if (pickedGame) {
+            m.slot1Locked = false;
+            m.slot2Locked = false;
+            navigateScreen('ROM_SELECT');
+          }
+        }
+        if (pressed.b && modeRef.current !== 'LINK') {
+          backToTitle();
         }
         return;
       }
@@ -456,11 +649,12 @@ export default function App() {
           soundEngine.playEvent('select');
         }
         const picked = ROM_MODULES[m.romCursor];
-        if (picked) {
+        if (picked && (pressed.left || pressed.right || pressed.up || pressed.down)) {
           if (modeRef.current === 'LINK') {
             const slot = roomStateRef.current?.mySlot ?? 0;
             if (slot === 0) m.selectedSlot1 = picked.id;
             else m.selectedSlot2 = picked.id;
+            socketClient.selectRom(picked.id, false);
           } else if (m.screen === 'ROM_SELECT') {
             if (modeRef.current === 'LOCAL' && localSelectTurn === 2) {
               setP2Rom(picked.id);
@@ -472,7 +666,7 @@ export default function App() {
           }
         }
         if (pressed.a || pressed.start) {
-          lockCurrentRomSelection();
+          lockCurrentRomSelection(picked?.id);
         }
         if (pressed.b && m.screen === 'ROM_SELECT' && modeRef.current !== 'LINK') {
           backToTitle();
@@ -496,11 +690,21 @@ export default function App() {
         return;
       }
 
-      if (pressed.b && (m.screen === 'CPU_SETUP' || m.screen === 'LOCAL_SETUP' || m.screen === 'ROM_LAB_SETUP' || m.screen === 'ROM_LIBRARY' || m.screen === 'SETTINGS' || (m.screen === 'LINK_MENU' && !roomStateRef.current))) {
+      if (
+        pressed.b &&
+        (m.screen === 'CPU_SETUP' ||
+          m.screen === 'LOCAL_SETUP' ||
+          m.screen === 'GENRE_FUSION' ||
+          m.screen === 'ROM_LAB_SETUP' ||
+          m.screen === 'GAME_LIBRARY' ||
+          m.screen === 'ROM_LIBRARY' ||
+          m.screen === 'SETTINGS' ||
+          (m.screen === 'LINK_MENU' && !roomStateRef.current))
+      ) {
         backToTitle();
       }
     },
-    [backToTitle, localSelectTurn, lockCurrentRomSelection, navigateScreen]
+    [backToTitle, localSelectTurn, lockCurrentRomSelection, navigateScreen, triggerRandomFusion]
   );
 
   // Keyboard Listeners + Safe blur clearing
@@ -540,7 +744,7 @@ export default function App() {
     };
   }, []);
 
-  // Main 30Hz Simulation + 60FPS Pixel Render Loop
+  // Main Simulation (50Hz Link / 30Hz Offline) + 60FPS Pixel Render Loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -553,7 +757,6 @@ export default function App() {
       const tp = touchPadRef.current;
 
       if (modeRef.current === 'LOCAL' && lcdMenuRef.current.screen === 'BATTLE') {
-        // Strict P1 separated keys in LOCAL BATTLE: WASD + F/G + R
         return {
           left: k.has('KeyA') || tp.left,
           right: k.has('KeyD') || tp.right,
@@ -566,7 +769,6 @@ export default function App() {
         };
       }
 
-      // Standard solo / online / menu keys (WASD + Arrow fallback + custom bindings)
       return {
         left: k.has(kb.left) || k.has('KeyA') || tp.left,
         right: k.has(kb.right) || k.has('KeyD') || tp.right,
@@ -628,7 +830,7 @@ export default function App() {
       if (modeRef.current === 'CPU' || modeRef.current === 'LOCAL' || modeRef.current === 'LAB') {
         if (m.screen === 'FUSION') {
           offlinePhaseTimerRef.current -= dt;
-          m.fusionProgress = Math.min(1, 1 - offlinePhaseTimerRef.current / 2.0);
+          m.fusionProgress = Math.min(1, 1 - offlinePhaseTimerRef.current / 2.2);
           if (offlinePhaseTimerRef.current <= 0) {
             m.screen = 'COUNTDOWN';
             setMenuScreen('COUNTDOWN');
@@ -649,17 +851,15 @@ export default function App() {
             const eng = localEngineRef.current;
             if (eng) {
               const rw = eng.roundsWon;
-              if (rw[0] >= ROUNDS_TO_WIN || rw[1] >= ROUNDS_TO_WIN || eng.matchTimeLeft <= 0) {
+              if (rw[0] >= eng.roundsToWin || rw[1] >= eng.roundsToWin || eng.matchTimeLeft <= 0) {
                 m.screen = 'MATCH_RESULT';
                 setMenuScreen('MATCH_RESULT');
                 soundEngine.startBgm('TITLE');
               } else {
-                // Loser changes ROM (or CPU auto picks if CPU lost)
                 if (eng.roundWinner === 0 && modeRef.current === 'CPU') {
-                  // CPU lost -> CPU switches ROM automatically and starts next round
                   const cpuNext = ROM_MODULES[Math.floor(Math.random() * ROM_MODULES.length)].id;
                   setP2Rom(cpuNext);
-                  startOfflineFusion(p1Rom, cpuNext, 'CPU', eng.round + 1, rw);
+                  startOfflineFusion((m.selectedSlot1 ?? p1Rom) as RomId, cpuNext, 'CPU', eng.round + 1, rw);
                 } else {
                   romChangeLoserRef.current = eng.roundWinner === 1 ? 0 : eng.roundWinner === 0 ? 1 : 'BOTH';
                   m.romChangeTimer = ROM_CHANGE_DURATION_SEC;
@@ -679,13 +879,14 @@ export default function App() {
           }
         }
       } else if (modeRef.current === 'LINK' && m.screen === 'FUSION') {
-        m.fusionProgress = Math.min(1, m.fusionProgress + dt / 2.0);
+        m.fusionProgress = Math.min(1, m.fusionProgress + dt / 2.2);
       }
 
-      // 30Hz Physics Step
+      // Physics & Input Tick (20ms / 50Hz in LINK, 33ms / 30Hz offline)
+      const stepDt = modeRef.current === 'LINK' ? SERVER_DT : FIXED_DT;
       accumulator += dt;
-      while (accumulator >= FIXED_DT) {
-        accumulator -= FIXED_DT;
+      while (accumulator >= stepDt) {
+        accumulator -= stepDt;
         inputSeqRef.current++;
         const p1Inp: PlayerInput = {
           seq: inputSeqRef.current,
@@ -722,7 +923,6 @@ export default function App() {
 
           if (eng.roundWinner !== null) {
             if (modeRef.current === 'LAB') {
-              // Auto-reset in LAB after short pause or stay playable
               eng.resetForNextRound();
             } else {
               m.screen = 'ROUND_RESULT';
@@ -743,22 +943,27 @@ export default function App() {
           if (modeRef.current === 'LINK') {
             snapToDraw = remoteSnapshotRef.current;
             if (snapToDraw && prevRemoteSnapshotRef.current) {
-              // Subtle entity interpolation between 30Hz server snapshots
-              const alpha = Math.min(1, (now - lastSnapTimeRef.current) / 33.3);
+              const alpha = Math.min(1, (now - lastSnapTimeRef.current) / SERVER_TICK_MS);
               const prev = prevRemoteSnapshotRef.current;
+              const p0Jump = Math.hypot(snapToDraw.players[0].x - prev.players[0].x, snapToDraw.players[0].y - prev.players[0].y) > 24;
+              const p1Jump = Math.hypot(snapToDraw.players[1].x - prev.players[1].x, snapToDraw.players[1].y - prev.players[1].y) > 24;
               snapToDraw = {
                 ...snapToDraw,
                 players: [
-                  {
-                    ...snapToDraw.players[0],
-                    x: prev.players[0].x + (snapToDraw.players[0].x - prev.players[0].x) * alpha,
-                    y: prev.players[0].y + (snapToDraw.players[0].y - prev.players[0].y) * alpha,
-                  },
-                  {
-                    ...snapToDraw.players[1],
-                    x: prev.players[1].x + (snapToDraw.players[1].x - prev.players[1].x) * alpha,
-                    y: prev.players[1].y + (snapToDraw.players[1].y - prev.players[1].y) * alpha,
-                  },
+                  p0Jump
+                    ? snapToDraw.players[0]
+                    : {
+                        ...snapToDraw.players[0],
+                        x: prev.players[0].x + (snapToDraw.players[0].x - prev.players[0].x) * alpha,
+                        y: prev.players[0].y + (snapToDraw.players[0].y - prev.players[0].y) * alpha,
+                      },
+                  p1Jump
+                    ? snapToDraw.players[1]
+                    : {
+                        ...snapToDraw.players[1],
+                        x: prev.players[1].x + (snapToDraw.players[1].x - prev.players[1].x) * alpha,
+                        y: prev.players[1].y + (snapToDraw.players[1].y - prev.players[1].y) * alpha,
+                      },
                 ],
               };
             }
@@ -818,6 +1023,15 @@ export default function App() {
             poweredOn={menuScreen !== 'BOOT'}
             linkConnected={linkConnected}
             linkActive={mode === 'LINK'}
+            gameRom={m.selectedGameRom}
+            gameInserted={
+              menuScreen === 'ROM_SELECT' ||
+              menuScreen === 'FUSION' ||
+              menuScreen === 'COUNTDOWN' ||
+              menuScreen === 'BATTLE' ||
+              menuScreen === 'ROUND_RESULT' ||
+              menuScreen === 'ROM_CHANGE'
+            }
             slot1Rom={m.selectedSlot1}
             slot2Rom={m.selectedSlot2}
             slot1Hidden={
@@ -839,7 +1053,7 @@ export default function App() {
           />
         </div>
 
-        {/* Right Companion Workspace: Setup, ROM Library, Rules, Settings */}
+        {/* Right Companion Workspace */}
         <div className="w-full max-w-[600px] flex-1">
           <SidePanels
             mode={mode}
@@ -847,6 +1061,16 @@ export default function App() {
             settings={settings}
             onUpdateSettings={updateSettings}
             onBackToTitle={backToTitle}
+            selectedGameRom={selectedGameRom}
+            onSelectGameRom={(g) => {
+              setSelectedGameRom(g);
+              lcdMenuRef.current.selectedGameRom = g;
+              const idx = GAME_ROMS.findIndex((item) => item.id === g);
+              if (idx >= 0) lcdMenuRef.current.gameCursor = idx;
+              if (mode === 'LAB' && localEngineRef.current) {
+                startOfflineFusion(p1Rom, p2Rom, 'LAB', 1, [0, 0], g);
+              }
+            }}
             selectedMap={selectedMap}
             onSelectMap={(mapId) => {
               setSelectedMap(mapId);
@@ -872,6 +1096,8 @@ export default function App() {
             p1Rom={p1Rom}
             p2Rom={p2Rom}
             onPickRom={(slot, romId) => {
+              const rIdx = ROM_MODULES.findIndex((r) => r.id === romId);
+              if (rIdx >= 0) lcdMenuRef.current.romCursor = rIdx;
               if (mode === 'LINK') {
                 socketClient.selectRom(romId, false);
                 if (roomState?.mySlot === 0) lcdMenuRef.current.selectedSlot1 = romId;
@@ -885,6 +1111,15 @@ export default function App() {
               }
             }}
             onLockRom={lockCurrentRomSelection}
+            genreFusionOpponent={genreFusionOpponent}
+            onChangeGenreFusionOpponent={setGenreFusionOpponent}
+            onStartGenreFusion={() => {
+              const target = genreFusionOpponent === 'LOCAL' ? 'LOCAL' : 'CPU';
+              setMode(target);
+              localEngineRef.current = null;
+              startOfflineFusion(p1Rom, p2Rom, target, 1, [0, 0], selectedGameRom);
+            }}
+            onRandomFusion={triggerRandomFusion}
             labHp={labHp}
             onChangeLabHp={setLabHp}
             labHasCpu={labHasCpu}
@@ -910,6 +1145,46 @@ export default function App() {
               localEngineRef.current = null;
               startOfflineFusion(p1Rom, p2Rom, 'LAB');
             }}
+            favorites={favorites}
+            history={history}
+            onSaveFavorite={() => {
+              const fused = fuseRoms(p1Rom, p2Rom, [], selectedGameRom);
+              const rec: FusionCombinationRecord = {
+                gameRomId: selectedGameRom,
+                rule1: p1Rom,
+                rule2: p2Rom,
+                title: fused.generatedTitle,
+                timestamp: Date.now(),
+              };
+              setFavorites((prev) => {
+                const exists = prev.some(
+                  (f) => f.gameRomId === rec.gameRomId && f.rule1 === rec.rule1 && f.rule2 === rec.rule2
+                );
+                if (exists) return prev;
+                const next = [rec, ...prev].slice(0, 20);
+                saveStoredRecords(FAVORITES_KEY, next);
+                return next;
+              });
+            }}
+            onRemoveFavorite={(idx) => {
+              setFavorites((prev) => {
+                const next = prev.filter((_, i) => i !== idx);
+                saveStoredRecords(FAVORITES_KEY, next);
+                return next;
+              });
+            }}
+            onLoadCombination={(rec) => {
+              setSelectedGameRom(rec.gameRomId);
+              setP1Rom(rec.rule1);
+              setP2Rom(rec.rule2);
+              lcdMenuRef.current.selectedGameRom = rec.gameRomId;
+              lcdMenuRef.current.selectedSlot1 = rec.rule1;
+              lcdMenuRef.current.selectedSlot2 = rec.rule2;
+              if (mode === 'LAB') {
+                localEngineRef.current = null;
+                startOfflineFusion(rec.rule1, rec.rule2, 'LAB', 1, [0, 0], rec.gameRomId);
+              }
+            }}
             snapshot={uiSnapshot}
             playerName={playerName}
             onChangePlayerName={setPlayerName}
@@ -923,7 +1198,9 @@ export default function App() {
             onQuickMatch={() => socketClient.quickMatch(playerName)}
             onRefreshOpenRooms={() => socketClient.requestOpenRooms()}
             onJoinOpenRoom={(code) => socketClient.joinRoom(code, playerName)}
-            onCreateRoom={() => socketClient.createRoom(playerName)}
+            onCreateRoom={() =>
+              socketClient.createRoom(playerName, { gameRomId: selectedGameRom })
+            }
             onJoinRoom={() => socketClient.joinRoom(roomInput, playerName)}
             onLeaveRoom={() => socketClient.leaveRoom()}
             onToggleReady={() => {
@@ -944,6 +1221,13 @@ export default function App() {
             }}
             onAddCpu={() => socketClient.addCpu()}
             onRemoveCpu={() => socketClient.removeCpu()}
+            onChangeOnlineGameRom={(gameRomId) => socketClient.updateConfig({ gameRomId })}
+            onChangeOnlineGameSelectMode={(gameSelectMode) =>
+              socketClient.updateConfig({ gameSelectMode })
+            }
+            onSelectOnlineGameRom={(gameRomId, lock) =>
+              socketClient.selectGameRom(gameRomId, lock)
+            }
             onChangeOnlineMap={(mapId) => socketClient.updateConfig({ mapId })}
             onChangeOnlineDiff={(cpuDifficulty) => socketClient.updateConfig({ cpuDifficulty })}
             onStartOnlineMatch={() => socketClient.startMatch()}
@@ -956,6 +1240,7 @@ export default function App() {
               if (target === 'LINK_MENU') setMode('LINK');
               else if (target === 'CPU_SETUP') setMode('CPU');
               else if (target === 'LOCAL_SETUP') setMode('LOCAL');
+              else if (target === 'GENRE_FUSION') setMode('CPU');
               else if (target === 'ROM_LAB_SETUP') setMode('LAB');
               navigateScreen(target);
             }}

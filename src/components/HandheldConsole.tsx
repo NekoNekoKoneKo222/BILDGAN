@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef } from 'react';
+import { GAME_ROM_MAP } from '../game/gameRoms';
 import { SHELL_THEMES } from '../game/palettes';
 import { ROM_MAP } from '../game/roms';
-import { GameSettings, RomId, SCREEN_H, SCREEN_W } from '../game/types';
+import { GameRomId, GameSettings, RomId, SCREEN_H, SCREEN_W } from '../game/types';
 
 export interface VirtualPadState {
   left: boolean;
@@ -20,6 +21,8 @@ interface HandheldConsoleProps {
   poweredOn: boolean;
   linkConnected: boolean;
   linkActive: boolean;
+  gameRom: GameRomId | null;
+  gameInserted: boolean;
   slot1Rom: RomId | null;
   slot2Rom: RomId | null;
   slot1Hidden?: boolean;
@@ -37,6 +40,8 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
   poweredOn,
   linkConnected,
   linkActive,
+  gameRom,
+  gameInserted,
   slot1Rom,
   slot2Rom,
   slot1Hidden,
@@ -147,8 +152,42 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
   const dpadSize =
     settings.touchSize === 'SMALL' ? 'w-28 h-28' : settings.touchSize === 'LARGE' ? 'w-36 h-36' : 'w-32 h-32';
 
-  const slot1Label = slot1Hidden ? '???' : slot1Rom ? ROM_MAP[slot1Rom]?.shortName ?? 'ROM' : 'EMPTY';
-  const slot2Label = slot2Hidden ? '???' : slot2Rom ? ROM_MAP[slot2Rom]?.shortName ?? 'ROM' : 'EMPTY';
+  const gameLabel = gameRom ? GAME_ROM_MAP[gameRom]?.shortName ?? 'GAME' : 'EMPTY';
+  const slot1Label = slot1Hidden ? '???' : slot1Rom ? ROM_MAP[slot1Rom]?.shortName ?? 'RULE' : 'EMPTY';
+  const slot2Label = slot2Hidden ? '???' : slot2Rom ? ROM_MAP[slot2Rom]?.shortName ?? 'RULE' : 'EMPTY';
+  const slot1Special = !slot1Hidden && Boolean(slot1Rom && ROM_MAP[slot1Rom]?.isSpecial);
+  const slot2Special = !slot2Hidden && Boolean(slot2Rom && ROM_MAP[slot2Rom]?.isSpecial);
+
+  const cartridges = [
+    {
+      label: 'GAME',
+      romLabel: gameLabel,
+      inserted: gameInserted,
+      hasRom: Boolean(gameRom),
+      className: 'border-sky-600/80 bg-sky-950/90',
+      tagColor: 'text-sky-300',
+    },
+    {
+      label: 'RULE 1',
+      romLabel: slot1Label,
+      inserted: slot1Inserted,
+      hasRom: Boolean(slot1Rom),
+      className: slot1Special
+        ? 'border-purple-500/85 bg-purple-950/90'
+        : 'border-emerald-600/80 bg-emerald-950/90',
+      tagColor: slot1Special ? 'text-purple-300' : 'text-emerald-300',
+    },
+    {
+      label: 'RULE 2',
+      romLabel: slot2Label,
+      inserted: slot2Inserted,
+      hasRom: Boolean(slot2Rom),
+      className: slot2Special
+        ? 'border-purple-500/85 bg-purple-950/90'
+        : 'border-emerald-600/80 bg-emerald-950/90',
+      tagColor: slot2Special ? 'text-purple-300' : 'text-emerald-300',
+    },
+  ];
 
   return (
     <div
@@ -156,25 +195,22 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
       onContextMenu={(e) => e.preventDefault()}
       className="handheld-play-surface relative flex flex-col items-center select-none"
     >
-      {/* Dual Top Cartridge Slots */}
-      <div className="flex items-end justify-center gap-4 -mb-2 z-0 px-6">
-        {[
-          { label: 'SLOT 1', romLabel: slot1Label, inserted: slot1Inserted, rom: slot1Rom },
-          { label: 'SLOT 2', romLabel: slot2Label, inserted: slot2Inserted, rom: slot2Rom },
-        ].map((slot) => (
+      {/* Triple Top Cartridge Slots: GAME + RULE 1 + RULE 2 */}
+      <div className="flex items-end justify-center gap-2 sm:gap-2.5 -mb-2 z-0 px-3 w-full max-w-[420px]">
+        {cartridges.map((slot) => (
           <div
             key={slot.label}
-            className="w-28 sm:w-32 rounded-t-md border-2 border-b-0 border-zinc-700 bg-zinc-800 px-2 pt-1.5 pb-3 transition-transform duration-300"
+            className={`flex-1 rounded-t-md border-2 border-b-0 px-2 pt-1.5 pb-3 transition-transform duration-300 ${slot.className}`}
             style={{
               transform: slot.inserted ? 'translateY(4px)' : 'translateY(-6px)',
-              opacity: slot.rom ? 1 : 0.65,
+              opacity: slot.hasRom ? 1 : 0.65,
             }}
           >
-            <div className="flex items-center justify-between text-[9px] font-mono-num text-zinc-400">
+            <div className={`flex items-center justify-between text-[8px] font-mono-num ${slot.tagColor}`}>
               <span>{slot.label}</span>
-              <span>{slot.inserted ? 'LOCKED' : 'OPEN'}</span>
+              <span>{slot.inserted ? 'IN' : 'OPEN'}</span>
             </div>
-            <div className="mt-1 rounded bg-zinc-950/80 px-1.5 py-0.5 text-center font-display text-xs font-bold tracking-wider text-zinc-100">
+            <div className="mt-1 rounded bg-zinc-950/85 px-1 py-0.5 text-center font-display text-[11px] font-bold tracking-wider text-zinc-100">
               {slot.romLabel}
             </div>
           </div>
@@ -191,8 +227,8 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
       >
         {/* Top Recessed Line */}
         <div className="mb-3 flex items-center justify-between border-b-2 border-black/15 pb-1.5 text-[10px] font-display font-bold tracking-widest" style={{ color: theme.textMuted }}>
-          <span>DMG-MIX FUSION UNIT</span>
-          <span>2-SLOT LINK</span>
+          <span>DMG-MIX GENRE FUSION</span>
+          <span>3-SLOT LINK</span>
         </div>
 
         {/* Screen Bezel */}
@@ -245,7 +281,7 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
         {/* Brand Mark Below Screen */}
         <div className="mt-2.5 flex items-baseline justify-between px-1">
           <div className="font-display text-lg font-bold italic tracking-wider" style={{ color: theme.textMuted }}>
-            ROM MIX
+            ROM MIX v2.0
           </div>
           <div className="text-[10px] font-mono-num tracking-wider" style={{ color: theme.textMuted }}>
             160x144 MONO
@@ -265,19 +301,15 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
             className={`handheld-btn relative ${dpadSize} flex items-center justify-center rounded-full bg-black/10 p-1.5`}
             aria-label="方向キー"
           >
-            {/* Horizontal Bar */}
             <div
               className="absolute h-[32%] w-[86%] rounded-md shadow-md"
               style={{ backgroundColor: theme.dpadBg }}
             />
-            {/* Vertical Bar */}
             <div
               className="absolute h-[86%] w-[32%] rounded-md shadow-md"
               style={{ backgroundColor: theme.dpadBg }}
             />
-            {/* Center Pivot */}
             <div className="z-10 h-5 w-5 rounded-full bg-black/30 shadow-inner" />
-            {/* Active Direction Highlights */}
             {padState.up && <div className="absolute top-2 h-3 w-4 rounded-sm bg-white/25" />}
             {padState.down && <div className="absolute bottom-2 h-3 w-4 rounded-sm bg-white/25" />}
             {padState.left && <div className="absolute left-2 h-4 w-3 rounded-sm bg-white/25" />}
@@ -347,7 +379,6 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
             </div>
           </div>
 
-          {/* Speaker Grille */}
           <div className="flex gap-1.5 -rotate-25 opacity-70" aria-hidden="true">
             {[0, 1, 2, 3, 4].map((slot) => (
               <div

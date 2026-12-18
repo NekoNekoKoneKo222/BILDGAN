@@ -1,17 +1,22 @@
-# ROM MIX
+# ROM MIX v2.0 ― GENRE FUSION
 
-2つの仮想ROMカセットを合成することでゲームのルールそのものが変化する、オリジナルの2Dオンライン対戦アクションゲームです。
+「ゲームの目的とゲームのルールを自由に組み合わせ、新しい対戦ゲームを生み出す。」
 
-## 主な特徴
+10種類の **GAME ROM (ジャンル・勝利条件)** と 30種類の **RULE ROM (特殊ルール・武器・物理)** を3スロットに差し込んで合成する、オンライン／オフライン対戦アクションゲームです。
 
-- **仮想携帯ゲーム機UI**: 160×144 ピクセルパーフェクト・4色モノクロ液晶 + タッチ/キーボード対応の本体UI
-- **20種類のROM × 全210通りの合成**: `SHOOTER`, `SWORD`, `BOMB`, `BUILD`, `REFLECT`, `ICE`, `DARK`, `GRAVITY`, `PORTAL`, `CLONE`, `TIME`, `REVERSE`, `GROW`, `MONEY`, `BREAK`, `SWAP`, `LOOP`, `ONE HP`, `RANDOM`, `NULL`
-- **4つのプレイモード**:
-  - `LINK BATTLE`: 6桁ルームコードによるサーバー権威型(30Hz)オンライン対戦 + 再接続対応
-  - `CPU BATTLE`: ルール理解型AIとの対戦 (EASY / NORMAL / HARD)
-  - `LOCAL BATTLE`: 1台のPCで2人同時対戦 (`DARK`時は画面2分割)
-  - `ROM LAB`: 2つのROMを自由に組み合わせて即座に検証できる実験室
-- **敗者ROM交換システム**: ラウンド終了後、負けた側のみ10秒間で自分のROMを入れ替えて対策可能
+## v2.0 主な新機能と特徴
+
+- **3スロット・GENRE FUSION システム (全4,650通り)**:
+  - **GAME SLOT (10種)**: `BATTLE`, `SKI`, `RACE`, `FISHING`, `FARM`, `TENNIS`, `CLIMB`, `MINING`, `SOCCER`, `MAZE`
+  - **RULE SLOT 1 & 2 (全30種)**: 既存20種 (`SHOOTER`, `SWORD`, `BOMB`, `BUILD`, `REFLECT`, `ICE`, `DARK`, `GRAVITY`, `PORTAL`, `CLONE`, `TIME`, `REVERSE`, `GROW`, `MONEY`, `BREAK`, `SWAP`, `LOOP`, `ONE HP`, `RANDOM`, `NULL`) + 特殊10種 (`BOOST`, `TRAP`, `ATTRACT`, `REPEL`, `STEAL`, `DOUBLE`, `TAX`, `RANDOM ITEM`, `FREEZE`, `COPY OBJECT`)
+  - **GAME ROM 優先ルール設計**: `SKI` や `FARM` などで `ONE HP` や `SHOOTER` を合成しても即死せず、転倒・スタン・作業中断など本来のゲーム目的を巡る攻防に変換されます。
+- **低遅延オンライン対戦 (50Hz / 20ms)**:
+  - TCP `setNoDelay`、WebSocket 優先、50Hz サーバー権威型ティック、揮発性入力・スナップショット配信により低遅延対戦を実現。
+  - GAME ROM 選択は **ホスト選択 / ランダム抽選 / 2人投票** に対応。
+- **仮想携帯ゲーム機UI (160×144 4色モノクロ液晶)**:
+  - 本体上部に青(GAME)・緑(RULE)・紫(SPECIAL RULE)の3連カセットスロットを搭載。
+- **充実のプレイモード**:
+  - `LINK BATTLE` / `CPU BATTLE` / `LOCAL BATTLE` / `GENRE FUSION` / `RANDOM FUSION` / `FUSION LAB` (お気に入り保存 & 生成履歴対応) / `GAME ROM LIBRARY` / `RULE ROM LIBRARY`
 
 ## 起動手順 (ローカル開発)
 
@@ -29,7 +34,7 @@ npm run build
 npm start
 ```
 
-## テスト実行 (全210通りのROM合成 + Socket.IO同期テスト)
+## テスト実行 (全4,650通り組み合わせ + マルチプレイ同期テスト)
 
 ```bash
 npm test
@@ -37,7 +42,7 @@ npm test
 
 ## Render への公開
 
-本リポジトリには `render.yaml` が含まれています。Render の Blueprint または Web Service として連携すると、以下の設定でそのまま公開できます。
+`render.yaml` 同梱済み。Render Web Service 設定:
 
 - **Build Command**: `npm install && npm run build`
 - **Start Command**: `npm start`
@@ -45,7 +50,7 @@ npm test
 
 ## 操作方法
 
-- **PC (標準)**: 移動 `WASD` / `矢印キー`, Aボタン `Z`, Bボタン `X`, SELECT `Left Shift`, START `Enter`
+- **PC (標準)**: 移動 `WASD` / `矢印キー`, Aボタン `Z` (RULEアクション), Bボタン `X` (ジャンル行動/体当たり), SELECT `Left Shift`, START `Enter`
 - **LOCAL BATTLE (2人対戦)**:
   - P1: `W/A/S/D` 移動 · `F` (A) · `G` (B) · `R` (SELECT)
   - P2: `矢印キー` 移動 · `K` (A) · `L` (B) · `Right Shift` (SELECT)

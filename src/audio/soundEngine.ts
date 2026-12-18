@@ -154,6 +154,21 @@ class SoundEngine {
         this.playToneAt(587, now, 0.06, 'square', this.seGain, 0.45);
         this.playToneAt(880, now + 0.06, 0.12, 'square', this.seGain, 0.45);
         break;
+      case 'boost':
+        this.playSweep(320, 960, 0.12, 'square');
+        break;
+      case 'trap':
+        this.playToneAt(280, now, 0.04, 'triangle', this.seGain, 0.45);
+        this.playToneAt(190, now + 0.04, 0.05, 'triangle', this.seGain, 0.45);
+        break;
+      case 'freeze':
+        this.playSweep(1100, 320, 0.16, 'triangle');
+        break;
+      case 'score':
+        this.playToneAt(659.25, now, 0.06, 'square', this.seGain, 0.45);
+        this.playToneAt(880, now + 0.06, 0.06, 'square', this.seGain, 0.45);
+        this.playToneAt(1318.5, now + 0.12, 0.14, 'square', this.seGain, 0.45);
+        break;
     }
   }
 

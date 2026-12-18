@@ -1,5 +1,14 @@
 import { io, Socket } from 'socket.io-client';
-import { CpuDifficulty, FusedRules, GameSnapshot, MapId, PlayerInput, RomId } from '../game/types';
+import {
+  CpuDifficulty,
+  FusedRules,
+  GameRomId,
+  GameSelectMode,
+  GameSnapshot,
+  MapId,
+  PlayerInput,
+  RomId,
+} from '../game/types';
 import type { OpenRoomSummary, RoomStatePayload, WireSnapshotPacket } from '../server/roomManager';
 
 export interface SocketHandlers {
@@ -28,12 +37,13 @@ class SocketClient {
       return;
     }
 
+    // Prefer direct WebSocket transport for <=20ms multiplayer latency
     this.socket = io({
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 600,
-      reconnectionDelayMax: 3000,
+      reconnectionDelay: 400,
+      reconnectionDelayMax: 2500,
     });
 
     this.socket.on('connect', () => {
@@ -130,7 +140,15 @@ class SocketClient {
     this.socket?.emit('room:list_open');
   }
 
-  public createRoom(name: string, opts?: { isPublic?: boolean; roundsToWin?: 1 | 3 }): void {
+  public createRoom(
+    name: string,
+    opts?: {
+      isPublic?: boolean;
+      roundsToWin?: number;
+      gameRomId?: GameRomId;
+      gameSelectMode?: GameSelectMode;
+    }
+  ): void {
     this.socket?.emit('room:create', { name, ...opts });
   }
 
@@ -149,11 +167,13 @@ class SocketClient {
   }
 
   public updateConfig(cfg: {
+    gameRomId?: GameRomId;
+    gameSelectMode?: GameSelectMode;
     mapId?: MapId;
     cpuFillEnabled?: boolean;
     cpuDifficulty?: CpuDifficulty;
     isPublic?: boolean;
-    roundsToWin?: 1 | 3;
+    roundsToWin?: number;
   }): void {
     this.socket?.emit('room:config', cfg);
   }
@@ -170,13 +190,17 @@ class SocketClient {
     this.socket?.emit('room:start_match');
   }
 
+  public selectGameRom(gameRomId: GameRomId, lock: boolean): void {
+    this.socket?.emit('game:select', { gameRomId, lock });
+  }
+
   public selectRom(romId: RomId, lock: boolean): void {
     this.socket?.emit('rom:select', { romId, lock });
   }
 
   public sendInput(inp: PlayerInput): void {
     if (this.socket?.connected) {
-      this.socket.emit('battle:input', inp);
+      this.socket.volatile.emit('battle:input', inp);
     }
   }
 

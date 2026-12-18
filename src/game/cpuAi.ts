@@ -1,12 +1,14 @@
-import { CpuDifficulty, GameSnapshot, PlayerInput } from './types';
+import { CpuDifficulty, GRID_COLS, GRID_ROWS, GameSnapshot, PlayerInput, TILE_SIZE } from './types';
 
 interface CpuMemory {
   decisionTimer: number;
-  jumpHold: number;
-  aPress: boolean;
-  bPress: boolean;
-  selectPress: boolean;
-  desiredDir: -1 | 0 | 1;
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  a: boolean;
+  b: boolean;
+  select: boolean;
 }
 
 export class CpuController {
@@ -18,35 +20,12 @@ export class CpuController {
     difficulty: CpuDifficulty,
     dt: number
   ): PlayerInput {
-    const me = snapshot.players[cpuId];
-    const enemy = snapshot.players[cpuId === 0 ? 1 : 0];
-    const rules = snapshot.rules;
-
     if (!this.mem[cpuId]) {
       this.mem[cpuId] = {
         decisionTimer: 0,
-        jumpHold: 0,
-        aPress: false,
-        bPress: false,
-        selectPress: false,
-        desiredDir: 0,
-      };
-    }
-
-    const m = this.mem[cpuId];
-    // Realistic reaction cadence (no inhuman frame-1 input reading!)
-    const reactionInterval = difficulty === 'EASY' ? 0.34 : difficulty === 'NORMAL' ? 0.2 : 0.12;
-    m.decisionTimer -= dt;
-    m.aPress = false;
-    m.bPress = false;
-    m.selectPress = false;
-
-    if (m.decisionTimer > 0) {
-      return {
-        seq: snapshot.tick,
-        left: m.desiredDir === -1,
-        right: m.desiredDir === 1,
-        up: m.jumpHold > 0,
+        left: false,
+        right: false,
+        up: false,
         down: false,
         a: false,
         b: false,
@@ -54,136 +33,247 @@ export class CpuController {
       };
     }
 
-    m.decisionTimer = reactionInterval;
-    if (m.jumpHold > 0) m.jumpHold = 0;
-
-    // 1. Check incoming bombs to evade
-    const dangerousBomb = snapshot.bombs.find(
-      (b) => Math.hypot(b.x - me.x, b.y - me.y) < 28 && b.fuse < 1.1
-    );
-
-    if (dangerousBomb) {
-      m.desiredDir = me.x < dangerousBomb.x ? -1 : 1;
-      if (me.grounded) m.jumpHold = 0.1;
+    const m = this.mem[cpuId];
+    const interval = difficulty === 'EASY' ? 0.3 : difficulty === 'NORMAL' ? 0.18 : 0.11;
+    m.decisionTimer -= dt;
+    if (m.decisionTimer > 0) {
       return {
         seq: snapshot.tick,
-        left: m.desiredDir === -1,
-        right: m.desiredDir === 1,
-        up: m.jumpHold > 0,
-        down: false,
+        left: m.left,
+        right: m.right,
+        up: m.up,
+        down: m.down,
         a: false,
-        b: difficulty !== 'EASY' && me.bCooldown <= 0,
+        b: false,
         select: false,
       };
     }
+    m.decisionTimer = interval;
 
-    // 2. Determine target position (MONEY coins vs opponent)
-    let targetX = enemy.x;
-    let targetY = enemy.y;
+    const me = snapshot.players[cpuId];
+    const enemy = snapshot.players[cpuId === 0 ? 1 : 0];
+    const rules = snapshot.rules;
+    m.left = false;
+    m.right = false;
+    m.up = false;
+    m.down = false;
+    m.a = false;
+    m.b = false;
+    m.select = false;
 
-    if (rules.enableMoneyCoins && snapshot.coins.length > 0 && !rules.reverseDamageAndHeal) {
-      let bestCoin = snapshot.coins[0];
-      let bestDist = Infinity;
-      for (const c of snapshot.coins) {
-        const d = Math.hypot(c.x - me.x, c.y - me.y);
-        if (d < bestDist) {
-          bestDist = d;
-          bestCoin = c;
-        }
-      }
-      if (bestCoin) {
-        targetX = bestCoin.x;
-        targetY = bestCoin.y;
-      }
-    }
-
-    const dx = targetX - me.x;
-    const dy = (targetY - me.y) * me.gravityDir;
-    const dist = Math.hypot(enemy.x - me.x, enemy.y - me.y);
-
-    // 3. Movement toward target (respect DARK visibility limits)
-    const canSeeEnemy = !rules.darkFog || dist < 44 || enemy.lightFlashTimer > 0;
-    if (!canSeeEnemy && !rules.enableMoneyCoins) {
-      // Patrol arena in DARK mode instead of cheating
-      if (me.x < 35) m.desiredDir = 1;
-      else if (me.x > 120) m.desiredDir = -1;
-      else if (m.desiredDir === 0) m.desiredDir = me.facing;
-    } else {
-      const preferredDist = rules.actions.includes('SHOOT') && !rules.reverseDamageAndHeal ? 42 : 10;
-      if (Math.abs(dx) > preferredDist) {
-        m.desiredDir = dx > 0 ? 1 : -1;
-      } else if (rules.actions.includes('SHOOT') && Math.abs(dx) < 18) {
-        m.desiredDir = dx > 0 ? -1 : 1;
-      } else {
-        m.desiredDir = 0;
-      }
-    }
-
-    // Jump toward higher target or over obstacles
-    if (me.grounded && (dy < -14 || (Math.abs(me.vx) < 4 && m.desiredDir !== 0))) {
-      m.jumpHold = 0.1;
-    }
-
-    // 4. Select best action for current situation
+    // 1. Common RULE disruption trigger when enemy is aligned or close
+    const distEnemy = Math.hypot(enemy.x - me.x, enemy.y - me.y);
     const activeAction = rules.actions[me.selectedActionIndex] ?? 'TACKLE';
-    if (rules.actions.length > 1 && me.actionCooldown <= 0) {
-      const wantClose = dist < 24 && rules.actions.includes('SWORD');
-      const wantShoot = dist >= 22 && rules.actions.includes('SHOOT') && me.ammo > 0;
-      if (wantClose && activeAction !== 'SWORD') {
-        m.selectPress = true;
-      } else if (wantShoot && activeAction !== 'SHOOT') {
-        m.selectPress = true;
-      } else if (
-        activeAction === 'PORTAL' &&
-        snapshot.portals.filter((p) => p.ownerId === cpuId).length >= 2
-      ) {
-        m.selectPress = true;
-      }
+    if (
+      me.actionCooldown <= 0 &&
+      activeAction !== 'TACKLE' &&
+      ((activeAction === 'SHOOT' && me.ammo > 0 && Math.abs(enemy.y - me.y) < 16) ||
+        (activeAction === 'BOOST' && (snapshot.gameRomId === 'GAME_002' || snapshot.gameRomId === 'GAME_003' || snapshot.gameRomId === 'GAME_005')) ||
+        (activeAction === 'TRAP' && distEnemy < 40) ||
+        (activeAction === 'FREEZE' && distEnemy < 65 && Math.abs(enemy.y - me.y) < 18))
+    ) {
+      m.a = true;
     }
 
-    // 5. Execute attack or utility
-    const facingTarget = (enemy.x - me.x) * me.facing > 0;
-    const alignY = Math.abs(enemy.y - me.y) < 14;
-
-    if (rules.reverseDamageAndHeal) {
-      // Smart CPU understands REVERSE! Uses B (TACKLE) to deal real damage!
-      if (dist < 28 && facingTarget && alignY && me.bCooldown <= 0) {
-        m.bPress = true;
+    // 2. Genre-specific goal-oriented AI!
+    switch (snapshot.gameRomId) {
+      case 'GAME_002': {
+        // SKI: dodge nearby obstacles ahead, tuck downward
+        const ahead = snapshot.obstacles.find(
+          (o) => o.kind !== 'RAMP' && o.y > me.y && o.y - me.y < 38 && Math.abs(o.x - me.x) < 14
+        );
+        if (ahead) {
+          if (ahead.x >= me.x) m.left = true;
+          else m.right = true;
+        } else {
+          m.down = true;
+        }
+        break;
       }
-    } else if (me.actionCooldown <= 0 && !m.selectPress) {
-      if (activeAction === 'SHOOT' && me.ammo > 0 && facingTarget && alignY && canSeeEnemy) {
-        m.aPress = difficulty !== 'EASY' || snapshot.tick % 2 === 0;
-      } else if (activeAction === 'SWORD' && dist < 22 && facingTarget && alignY) {
-        m.aPress = true;
-      } else if (activeAction === 'BOMB' && dist < 36 && snapshot.bombs.filter((b) => b.ownerId === cpuId).length < 1) {
-        m.aPress = true;
-      } else if (activeAction === 'BUILD' && snapshot.blocks.filter((b) => b.ownerId === cpuId).length < 3 && dist > 26) {
-        m.aPress = true;
-      } else if (activeAction === 'GRAVITY_FLIP' && dy < -26 && me.gravityCooldown <= 0) {
-        m.aPress = true;
-      } else if (activeAction === 'PORTAL' && snapshot.portals.filter((p) => p.ownerId === cpuId).length < 2) {
-        m.aPress = true;
-      } else if (activeAction === 'CLONE' && snapshot.clones.filter((c) => c.ownerId === cpuId).length === 0) {
-        m.aPress = true;
-      } else if (activeAction === 'TACKLE' && dist < 28 && facingTarget && alignY) {
-        m.aPress = true;
+      case 'GAME_003': {
+        // RACE: steer toward current checkpoint waypoint
+        const targets = [
+          { x: 132, y: 96 }, // CP0 -> CP1
+          { x: 132, y: 20 }, // CP1 -> CP2
+          { x: 24, y: 20 },  // CP2 -> CP3
+          { x: 24, y: 96 },  // CP3 -> Finish
+        ];
+        const tgt = targets[me.checkpoint % 4];
+        const desiredAngle = Math.atan2(tgt.y - me.y, tgt.x - me.x);
+        let diff = desiredAngle - me.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        m.up = true;
+        if (diff > 0.2) m.right = true;
+        else if (diff < -0.2) m.left = true;
+        break;
       }
-    }
-
-    // Fallback tackle with B when close
-    if (!m.aPress && !m.bPress && dist < 18 && facingTarget && alignY && me.bCooldown <= 0) {
-      m.bPress = true;
+      case 'GAME_004': {
+        // FISHING: move to pier edge, cast, catch on bite!
+        if (me.y < 32) {
+          m.down = true;
+        } else if (!me.isFishing) {
+          m.b = true;
+        } else if (me.biteTimer > 0) {
+          m.b = true;
+        }
+        break;
+      }
+      case 'GAME_005': {
+        // FARM: sell ripe crops if carrying, else tend nearest plot
+        const stallX = cpuId === 0 ? 16 : 144;
+        if (me.carryingOreCount > 0 || (me.seeds === 0 && me.points >= 1)) {
+          this.steerTopDown(me.x, me.y, stallX, 56, m);
+          if (Math.hypot(me.x - stallX, me.y - 56) < 20) m.b = true;
+        } else {
+          const ripe = snapshot.farmPlots.find((p) => p.stage === 3);
+          const ready = snapshot.farmPlots.find((p) => p.stage === 0 || (p.stage === 1 && me.seeds > 0));
+          const tgt = ripe ?? ready;
+          if (tgt) {
+            this.steerTopDown(me.x, me.y, tgt.x, tgt.y, m);
+            if (Math.hypot(me.x - tgt.x, me.y - tgt.y) < 16) m.b = true;
+          }
+        }
+        break;
+      }
+      case 'GAME_006': {
+        // TENNIS: track ball Y and swing when near
+        const ball = snapshot.balls[0];
+        if (ball) {
+          if (ball.y < me.y - 4) m.up = true;
+          else if (ball.y > me.y + 4) m.down = true;
+          const homeX = cpuId === 0 ? 28 : 126;
+          if (me.x < homeX - 4) m.right = true;
+          else if (me.x > homeX + 4) m.left = true;
+          if (Math.hypot(ball.x - me.x, ball.y - me.y) < 18) m.b = true;
+        }
+        break;
+      }
+      case 'GAME_007': {
+        // CLIMB: jump toward higher platforms
+        const higher = snapshot.obstacles
+          .filter((o) => !o.broken && o.y < me.y + 2 && me.y - o.y < 36)
+          .sort((a, b) => Math.abs(a.x - me.x) - Math.abs(b.x - me.x))[0];
+        if (higher) {
+          if (higher.x + higher.w / 2 < me.x) m.left = true;
+          else if (higher.x + higher.w / 2 > me.x + 8) m.right = true;
+        }
+        if (me.grounded) m.up = true;
+        break;
+      }
+      case 'GAME_008': {
+        // MINING: return to surface when carrying >= 2 ores, else mine nearest ore
+        if (me.carryingOreCount >= 2) {
+          this.steerTopDown(me.x, me.y, cpuId === 0 ? 24 : 128, 16, m);
+        } else {
+          let best = snapshot.ores.find((o) => !o.mined && o.tier === 3) ?? snapshot.ores.find((o) => !o.mined);
+          if (best) {
+            this.steerTopDown(me.x, me.y, best.x, best.y, m);
+            if (Math.hypot(me.x - best.x, me.y - best.y) < 14) m.b = true;
+          }
+        }
+        break;
+      }
+      case 'GAME_009': {
+        // SOCCER: get behind ball relative to opponent goal and kick
+        const ball = snapshot.balls[0];
+        if (ball) {
+          const oppGoalX = cpuId === 0 ? 152 : 8;
+          const behindX = ball.x + (cpuId === 0 ? -8 : 8);
+          this.steerTopDown(me.x, me.y, behindX, ball.y, m);
+          if (Math.hypot(ball.x - me.x, ball.y - me.y) < 14 && (oppGoalX - me.x) * (ball.x - me.x) > 0) {
+            m.b = true;
+          }
+        }
+        break;
+      }
+      case 'GAME_010': {
+        // MAZE: BFS shortest path toward Exit!
+        const step = this.findMazeNextStep(snapshot, me.x, me.y);
+        if (step) {
+          this.steerTopDown(me.x, me.y, step.x, step.y, m);
+        }
+        break;
+      }
+      default: {
+        // GAME_001 BATTLE
+        let tx = enemy.x;
+        let ty = enemy.y;
+        if (rules.enableMoneyCoins && snapshot.coins.length > 0 && !rules.reverseDamageAndHeal) {
+          tx = snapshot.coins[0].x;
+          ty = snapshot.coins[0].y;
+        }
+        if (tx < me.x - 10) m.left = true;
+        else if (tx > me.x + 10) m.right = true;
+        if (me.grounded && ty < me.y - 12) m.up = true;
+        if (rules.reverseDamageAndHeal && distEnemy < 26) m.b = true;
+        else if (distEnemy < 22 && me.bCooldown <= 0) m.b = true;
+        break;
+      }
     }
 
     return {
       seq: snapshot.tick,
-      left: m.desiredDir === -1,
-      right: m.desiredDir === 1,
-      up: m.jumpHold > 0,
-      down: false,
-      a: m.aPress,
-      b: m.bPress,
-      select: m.selectPress,
+      left: m.left,
+      right: m.right,
+      up: m.up,
+      down: m.down,
+      a: m.a,
+      b: m.b,
+      select: m.select,
     };
+  }
+
+  private steerTopDown(x: number, y: number, tx: number, ty: number, m: CpuMemory): void {
+    if (tx < x - 3) m.left = true;
+    else if (tx > x + 3) m.right = true;
+    if (ty < y - 3) m.up = true;
+    else if (ty > y + 3) m.down = true;
+  }
+
+  private findMazeNextStep(snap: GameSnapshot, px: number, py: number): { x: number; y: number } | null {
+    const grid = snap.mazeGrid;
+    const exit = snap.mazeExit;
+    if (!grid || !exit) return null;
+
+    const sc = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((px + 4) / TILE_SIZE)));
+    const sr = Math.max(0, Math.min(GRID_ROWS - 1, Math.floor((py + 4) / TILE_SIZE)));
+    const ec = Math.floor(exit.x / TILE_SIZE);
+    const er = Math.floor(exit.y / TILE_SIZE);
+
+    const queue: [number, number][] = [[sr, sc]];
+    const parent = new Map<string, string | null>();
+    parent.set(`${sr},${sc}`, null);
+
+    while (queue.length > 0) {
+      const [r, c] = queue.shift()!;
+      if (r === er && c === ec) {
+        let cur = `${r},${c}`;
+        let prev = parent.get(cur);
+        while (prev && prev !== `${sr},${sc}`) {
+          cur = prev;
+          prev = parent.get(cur);
+        }
+        const [nr, nc] = cur.split(',').map(Number);
+        return { x: nc * TILE_SIZE + 2, y: nr * TILE_SIZE + 2 };
+      }
+      for (const [dr, dc] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= GRID_ROWS || nc < 0 || nc >= GRID_COLS) continue;
+        const key = `${nr},${nc}`;
+        if (parent.has(key)) continue;
+        const cell = grid[nr][nc];
+        if (cell === 1 || (cell === 2 && !snap.rules.breakBlocks)) continue;
+        parent.set(key, `${r},${c}`);
+        queue.push([nr, nc]);
+      }
+    }
+    return exit;
   }
 }

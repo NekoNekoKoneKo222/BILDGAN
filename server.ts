@@ -12,11 +12,17 @@ const __dirname = path.dirname(__filename);
 export async function createAppServer(port = Number(process.env.PORT) || 3000) {
   const app = express();
   const httpServer = http.createServer(app);
+  // Disable Nagle's algorithm so 20ms input & snapshot packets flush immediately
+  httpServer.on('connection', (socket) => {
+    socket.setNoDelay(true);
+  });
+
   const io = new Server(httpServer, {
     cors: {
       origin: '*',
       methods: ['GET', 'POST'],
     },
+    perMessageDeflate: false,
     pingInterval: 5000,
     pingTimeout: 12000,
   });

@@ -1,12 +1,14 @@
 import { Server, Socket } from 'socket.io';
 import { CpuController } from '../game/cpuAi';
 import { GameEngine, createEmptyInput } from '../game/engine';
+import { GAME_ROMS, GAME_ROM_MAP } from '../game/gameRoms';
 import { MAP_BY_ID } from '../game/maps';
 import { ROM_MODULES } from '../game/roms';
 import {
   CpuDifficulty,
-  FIXED_DT,
   FusedRules,
+  GameRomId,
+  GameSelectMode,
   GameSnapshot,
   MapId,
   PlayerInput,
@@ -14,6 +16,8 @@ import {
   ROM_CHANGE_DURATION_SEC,
   RomId,
   RoomPhase,
+  SERVER_DT,
+  SERVER_TICK_MS,
 } from '../game/types';
 
 export interface RoomParticipant {
@@ -34,8 +38,9 @@ export interface RoomParticipant {
 export interface OpenRoomSummary {
   roomCode: string;
   hostName: string;
+  gameRomId: GameRomId;
   mapId: MapId;
-  roundsToWin: 1 | 3;
+  roundsToWin: number;
   playerCount: number;
   isQuickMatch: boolean;
 }
@@ -45,10 +50,13 @@ export interface RoomStatePayload {
   phase: RoomPhase;
   mySlot: 0 | 1;
   hostSlot: 0 | 1;
+  gameRomId: GameRomId;
+  gameSelectMode: GameSelectMode;
+  gameVotes: [GameRomId | null, GameRomId | null];
   mapId: MapId;
   isPublic: boolean;
   isQuickMatch: boolean;
-  roundsToWin: 1 | 3;
+  roundsToWin: number;
   cpuFillEnabled: boolean;
   cpuDifficulty: CpuDifficulty;
   participants: {
@@ -81,10 +89,14 @@ interface RoomInstance {
   code: string;
   phase: RoomPhase;
   hostSlot: 0 | 1;
+  gameRomId: GameRomId;
+  gameSelectMode: GameSelectMode;
+  gameVotes: [GameRomId | null, GameRomId | null];
   mapId: MapId;
   isPublic: boolean;
   isQuickMatch: boolean;
-  roundsToWin: 1 | 3;
+  roundsToWin: number;
+  customRoundsOverride: boolean;
   cpuFillEnabled: boolean;
   cpuDifficulty: CpuDifficulty;
   slots: [RoomParticipant | null, RoomParticipant | null];
@@ -104,6 +116,7 @@ interface RoomInstance {
 }
 
 const VALID_ROM_IDS = new Set<string>(ROM_MODULES.map((r) => r.id));
+const VALID_GAME_IDS = new Set<string>(GAME_ROMS.map((g) => g.id));
 
 export class RoomManager {
   private rooms = new Map<string, RoomInstance>();
@@ -141,6 +154,7 @@ export class RoomManager {
       list.push({
         roomCode: room.code,
         hostName: host?.name ?? 'HOST',
+        gameRomId: room.gameRomId,
         mapId: room.mapId,
         roundsToWin: room.roundsToWin,
         playerCount: humanCount,
@@ -168,7 +182,6 @@ export class RoomManager {
       this.leaveCurrentRoom(socket);
       const playerName = (payload?.name || 'PLAYER').toString().slice(0, 12).trim() || 'PLAYER';
 
-      // Look for an existing waiting quick-match or public 1-player lobby
       let targetRoom: RoomInstance | null = null;
       for (const room of this.rooms.values()) {
         if (room.phase === 'LOBBY' && room.isQuickMatch && room.slots[0] && !room.slots[1]) {
@@ -196,23 +209,29 @@ export class RoomManager {
         this.socketToRoom.set(socket.id, { code: targetRoom.code, slot: 1 });
         void socket.join(targetRoom.code);
         socket.emit('room:joined', { roomCode: targetRoom.code, slot: 1, token });
-        // Immediately start ROM_SELECT for instant 1-tap play!
+        // Pick a random GAME ROM or keep host choice, then straight to ROM_SELECT
+        const randGame = GAME_ROMS[Math.floor(Math.random() * GAME_ROMS.length)];
+        targetRoom.gameRomId = randGame.id;
+        targetRoom.roundsToWin = 1;
         this.startRomSelectPhase(targetRoom);
         this.broadcastOpenRooms();
         return;
       }
 
-      // Otherwise create a new waiting quick-match room (1-round snappy format)
       const code = this.generateRoomCode();
       const token = this.generateToken();
       const room: RoomInstance = {
         code,
         phase: 'LOBBY',
         hostSlot: 0,
+        gameRomId: 'GAME_001',
+        gameSelectMode: 'RANDOM',
+        gameVotes: [null, null],
         mapId: 'CLASSIC_ARENA',
         isPublic: true,
         isQuickMatch: true,
         roundsToWin: 1,
+        customRoundsOverride: true,
         cpuFillEnabled: false,
         cpuDifficulty: 'NORMAL',
         slots: [
@@ -256,62 +275,85 @@ export class RoomManager {
       this.broadcastOpenRooms();
     });
 
-    socket.on('room:create', (payload: { name?: string; isPublic?: boolean; roundsToWin?: 1 | 3 }) => {
-      this.leaveCurrentRoom(socket);
-      const code = this.generateRoomCode();
-      const token = this.generateToken();
-      const hostName = (payload?.name || 'P1').toString().slice(0, 12).trim() || 'P1';
+    socket.on(
+      'room:create',
+      (payload: {
+        name?: string;
+        isPublic?: boolean;
+        roundsToWin?: number;
+        gameRomId?: GameRomId;
+        gameSelectMode?: GameSelectMode;
+      }) => {
+        this.leaveCurrentRoom(socket);
+        const code = this.generateRoomCode();
+        const token = this.generateToken();
+        const hostName = (payload?.name || 'P1').toString().slice(0, 12).trim() || 'P1';
+        const gameRomId: GameRomId =
+          payload?.gameRomId && VALID_GAME_IDS.has(payload.gameRomId)
+            ? payload.gameRomId
+            : 'GAME_001';
+        const gameSelectMode: GameSelectMode =
+          payload?.gameSelectMode && ['HOST', 'RANDOM', 'VOTE'].includes(payload.gameSelectMode)
+            ? payload.gameSelectMode
+            : 'HOST';
+        const defaultRounds = GAME_ROM_MAP[gameRomId]?.defaultRoundsToWin ?? ROUNDS_TO_WIN;
+        const roundsToWin = payload?.roundsToWin === 1 || payload?.roundsToWin === 3 ? payload.roundsToWin : defaultRounds;
 
-      const room: RoomInstance = {
-        code,
-        phase: 'LOBBY',
-        hostSlot: 0,
-        mapId: 'CLASSIC_ARENA',
-        isPublic: payload?.isPublic ?? true,
-        isQuickMatch: false,
-        roundsToWin: payload?.roundsToWin === 1 ? 1 : ROUNDS_TO_WIN,
-        cpuFillEnabled: false,
-        cpuDifficulty: 'NORMAL',
-        slots: [
-          {
-            slot: 0,
-            token,
-            socketId: socket.id,
-            name: hostName,
-            isCpu: false,
-            ready: true,
-            connected: true,
-            selectedRom: 'ROM_001',
-            romLocked: false,
-            latestInput: createEmptyInput(0),
-            lastSeq: 0,
-            disconnectGraceTimer: null,
-          },
-          null,
-        ],
-        engine: null,
-        cpuAi: new CpuController(),
-        round: 1,
-        roundsWon: [0, 0],
-        phaseTimer: 0,
-        countdownSec: 3,
-        romChangeEligible: null,
-        lastWinner: null,
-        matchWinner: null,
-        loopTimer: null,
-        lastTickMs: Date.now(),
-        rulesVersion: 1,
-        lastSentRulesKey: '',
-      };
+        const room: RoomInstance = {
+          code,
+          phase: 'LOBBY',
+          hostSlot: 0,
+          gameRomId,
+          gameSelectMode,
+          gameVotes: [null, null],
+          mapId: 'CLASSIC_ARENA',
+          isPublic: payload?.isPublic ?? true,
+          isQuickMatch: false,
+          roundsToWin,
+          customRoundsOverride: payload?.roundsToWin !== undefined,
+          cpuFillEnabled: false,
+          cpuDifficulty: 'NORMAL',
+          slots: [
+            {
+              slot: 0,
+              token,
+              socketId: socket.id,
+              name: hostName,
+              isCpu: false,
+              ready: true,
+              connected: true,
+              selectedRom: 'ROM_001',
+              romLocked: false,
+              latestInput: createEmptyInput(0),
+              lastSeq: 0,
+              disconnectGraceTimer: null,
+            },
+            null,
+          ],
+          engine: null,
+          cpuAi: new CpuController(),
+          round: 1,
+          roundsWon: [0, 0],
+          phaseTimer: 0,
+          countdownSec: 3,
+          romChangeEligible: null,
+          lastWinner: null,
+          matchWinner: null,
+          loopTimer: null,
+          lastTickMs: Date.now(),
+          rulesVersion: 1,
+          lastSentRulesKey: '',
+        };
 
-      this.rooms.set(code, room);
-      this.socketToRoom.set(socket.id, { code, slot: 0 });
-      void socket.join(code);
+        this.rooms.set(code, room);
+        this.socketToRoom.set(socket.id, { code, slot: 0 });
+        void socket.join(code);
 
-      socket.emit('room:joined', { roomCode: code, slot: 0, token });
-      this.broadcastRoomState(room);
-      this.broadcastOpenRooms();
-    });
+        socket.emit('room:joined', { roomCode: code, slot: 0, token });
+        this.broadcastRoomState(room);
+        this.broadcastOpenRooms();
+      }
+    );
 
     socket.on('room:join', (payload: { roomCode?: string; name?: string }) => {
       const code = (payload?.roomCode || '').trim();
@@ -359,6 +401,9 @@ export class RoomManager {
       void socket.join(code);
       socket.emit('room:joined', { roomCode: code, slot: targetSlot, token });
       if (room.isQuickMatch) {
+        const randGame = GAME_ROMS[Math.floor(Math.random() * GAME_ROMS.length)];
+        room.gameRomId = randGame.id;
+        room.roundsToWin = 1;
         this.startRomSelectPhase(room);
       } else {
         this.broadcastRoomState(room);
@@ -394,7 +439,6 @@ export class RoomManager {
       socket.emit('room:joined', { roomCode: code, slot: participant.slot, token });
       this.broadcastRoomState(room);
       if (room.engine) {
-        // Send full snapshot with rules on rejoin
         socket.emit('battle:snapshot', {
           snapshot: room.engine.getSnapshot(),
           rulesVersion: room.rulesVersion,
@@ -422,17 +466,28 @@ export class RoomManager {
     socket.on(
       'room:config',
       (payload: {
+        gameRomId?: GameRomId;
+        gameSelectMode?: GameSelectMode;
         mapId?: MapId;
         cpuFillEnabled?: boolean;
         cpuDifficulty?: CpuDifficulty;
         isPublic?: boolean;
-        roundsToWin?: 1 | 3;
+        roundsToWin?: number;
       }) => {
         const ref = this.socketToRoom.get(socket.id);
         if (!ref) return;
         const room = this.rooms.get(ref.code);
         if (!room || room.phase !== 'LOBBY' || ref.slot !== room.hostSlot) return;
 
+        if (payload.gameRomId && VALID_GAME_IDS.has(payload.gameRomId)) {
+          room.gameRomId = payload.gameRomId;
+          if (!room.customRoundsOverride) {
+            room.roundsToWin = GAME_ROM_MAP[room.gameRomId]?.defaultRoundsToWin ?? 1;
+          }
+        }
+        if (payload.gameSelectMode && ['HOST', 'RANDOM', 'VOTE'].includes(payload.gameSelectMode)) {
+          room.gameSelectMode = payload.gameSelectMode;
+        }
         if (payload.mapId && MAP_BY_ID[payload.mapId]) {
           room.mapId = payload.mapId;
         }
@@ -444,6 +499,7 @@ export class RoomManager {
         }
         if (payload.roundsToWin === 1 || payload.roundsToWin === 3) {
           room.roundsToWin = payload.roundsToWin;
+          room.customRoundsOverride = true;
         }
         if (typeof payload.cpuFillEnabled === 'boolean') {
           room.cpuFillEnabled = payload.cpuFillEnabled;
@@ -517,8 +573,47 @@ export class RoomManager {
         return;
       }
 
-      this.startRomSelectPhase(room);
+      this.startGameSelectOrRuleSelect(room);
       this.broadcastOpenRooms();
+    });
+
+    socket.on('game:select', (payload: { gameRomId?: string; lock?: boolean }) => {
+      const ref = this.socketToRoom.get(socket.id);
+      if (!ref) return;
+      const room = this.rooms.get(ref.code);
+      if (!room || room.phase !== 'GAME_SELECT') return;
+
+      if (room.gameSelectMode === 'HOST') {
+        if (ref.slot !== room.hostSlot) return;
+        if (payload.gameRomId && VALID_GAME_IDS.has(payload.gameRomId)) {
+          room.gameRomId = payload.gameRomId as GameRomId;
+          if (!room.customRoundsOverride) {
+            room.roundsToWin = GAME_ROM_MAP[room.gameRomId]?.defaultRoundsToWin ?? 1;
+          }
+        }
+        if (payload.lock) {
+          this.startRomSelectPhase(room);
+        } else {
+          this.broadcastRoomState(room);
+        }
+      } else if (room.gameSelectMode === 'VOTE') {
+        if (payload.gameRomId && VALID_GAME_IDS.has(payload.gameRomId)) {
+          room.gameVotes[ref.slot] = payload.gameRomId as GameRomId;
+        }
+        this.broadcastRoomState(room);
+
+        if (room.gameVotes[0] && room.gameVotes[1]) {
+          if (room.gameVotes[0] === room.gameVotes[1]) {
+            room.gameRomId = room.gameVotes[0];
+          } else {
+            room.gameRomId = Math.random() < 0.5 ? room.gameVotes[0] : room.gameVotes[1];
+          }
+          if (!room.customRoundsOverride) {
+            room.roundsToWin = GAME_ROM_MAP[room.gameRomId]?.defaultRoundsToWin ?? 1;
+          }
+          this.startRomSelectPhase(room);
+        }
+      }
     });
 
     socket.on('rom:select', (payload: { romId?: string; lock?: boolean }) => {
@@ -595,7 +690,7 @@ export class RoomManager {
       room.lastWinner = null;
       room.matchWinner = null;
       room.engine = null;
-      this.startRomSelectPhase(room);
+      this.startGameSelectOrRuleSelect(room);
     });
 
     socket.on('room:return_lobby', () => {
@@ -610,6 +705,7 @@ export class RoomManager {
       room.roundsWon = [0, 0];
       room.lastWinner = null;
       room.matchWinner = null;
+      room.gameVotes = [null, null];
       for (const s of room.slots) {
         if (s) {
           s.romLocked = false;
@@ -703,6 +799,34 @@ export class RoomManager {
     this.rooms.delete(room.code);
   }
 
+  private startGameSelectOrRuleSelect(room: RoomInstance): void {
+    room.round = 1;
+    room.roundsWon = [0, 0];
+    room.lastWinner = null;
+    room.matchWinner = null;
+    room.gameVotes = [null, null];
+
+    if (room.gameSelectMode === 'RANDOM') {
+      const pick = GAME_ROMS[Math.floor(Math.random() * GAME_ROMS.length)];
+      room.gameRomId = pick.id;
+      if (!room.customRoundsOverride) {
+        room.roundsToWin = pick.defaultRoundsToWin;
+      }
+      this.startRomSelectPhase(room);
+      return;
+    }
+
+    room.phase = 'GAME_SELECT';
+    if (room.gameSelectMode === 'VOTE') {
+      for (const s of room.slots) {
+        if (s && s.isCpu) {
+          room.gameVotes[s.slot] = GAME_ROMS[Math.floor(Math.random() * GAME_ROMS.length)].id;
+        }
+      }
+    }
+    this.broadcastRoomState(room);
+  }
+
   private startRomSelectPhase(room: RoomInstance): void {
     room.phase = 'ROM_SELECT';
     room.round = 1;
@@ -730,11 +854,13 @@ export class RoomManager {
 
     if (!room.engine) {
       room.engine = new GameEngine({
+        gameRomId: room.gameRomId,
         mapId: room.mapId,
         slot1: s0.selectedRom,
         slot2: s1.selectedRom,
         round: room.round,
         roundsWon: room.roundsWon,
+        roundsToWin: room.roundsToWin,
         p1Name: s0.name,
         p2Name: s1.name,
         p1Cpu: s0.isCpu,
@@ -750,7 +876,7 @@ export class RoomManager {
     room.lastSentRulesKey = '';
     room.rulesVersion++;
     room.phase = 'FUSION';
-    room.phaseTimer = 2.0;
+    room.phaseTimer = 2.2;
     this.broadcastRoomState(room);
     this.startRoomLoop(room);
   }
@@ -763,7 +889,8 @@ export class RoomManager {
   private startRoomLoop(room: RoomInstance): void {
     this.stopRoomLoop(room);
     room.lastTickMs = Date.now();
-    room.loopTimer = setInterval(() => this.tickRoom(room), 33);
+    // 50Hz (20ms) server tick for crisp low-latency multiplayer
+    room.loopTimer = setInterval(() => this.tickRoom(room), SERVER_TICK_MS);
   }
 
   private stopRoomLoop(room: RoomInstance): void {
@@ -777,10 +904,10 @@ export class RoomManager {
     room.lastTickMs = Date.now();
 
     if (room.phase === 'FUSION') {
-      room.phaseTimer -= FIXED_DT;
+      room.phaseTimer -= SERVER_DT;
       if (room.phaseTimer <= 0) {
         room.phase = 'COUNTDOWN';
-        room.phaseTimer = 2.7;
+        room.phaseTimer = 2.4;
         room.countdownSec = 3;
         this.broadcastRoomState(room);
         this.broadcastSnapshot(room);
@@ -789,8 +916,8 @@ export class RoomManager {
     }
 
     if (room.phase === 'COUNTDOWN') {
-      room.phaseTimer -= FIXED_DT;
-      const nextCount = Math.max(0, Math.ceil(room.phaseTimer / 0.9));
+      room.phaseTimer -= SERVER_DT;
+      const nextCount = Math.max(0, Math.ceil(room.phaseTimer / 0.8));
       if (nextCount !== room.countdownSec) {
         room.countdownSec = nextCount;
         this.broadcastRoomState(room);
@@ -808,13 +935,13 @@ export class RoomManager {
       const snapBefore = room.engine.getSnapshot();
 
       const inp0 = s0.isCpu
-        ? room.cpuAi.computeInput(snapBefore, 0, room.cpuDifficulty, FIXED_DT)
+        ? room.cpuAi.computeInput(snapBefore, 0, room.cpuDifficulty, SERVER_DT)
         : s0.latestInput;
       const inp1 = s1.isCpu
-        ? room.cpuAi.computeInput(snapBefore, 1, room.cpuDifficulty, FIXED_DT)
+        ? room.cpuAi.computeInput(snapBefore, 1, room.cpuDifficulty, SERVER_DT)
         : s1.latestInput;
 
-      room.engine.step([inp0, inp1], FIXED_DT);
+      room.engine.step([inp0, inp1], SERVER_DT);
       this.broadcastSnapshot(room);
 
       if (room.engine.roundWinner !== null) {
@@ -845,7 +972,7 @@ export class RoomManager {
     }
 
     if (room.phase === 'ROUND_RESULT') {
-      room.phaseTimer -= FIXED_DT;
+      room.phaseTimer -= SERVER_DT;
       if (room.phaseTimer <= 0) {
         room.phase = 'ROM_CHANGE';
         room.phaseTimer = ROM_CHANGE_DURATION_SEC;
@@ -880,7 +1007,7 @@ export class RoomManager {
     }
 
     if (room.phase === 'ROM_CHANGE') {
-      room.phaseTimer -= FIXED_DT;
+      room.phaseTimer -= SERVER_DT;
       if (room.phaseTimer <= 0) {
         if (room.slots[0]) room.slots[0].romLocked = true;
         if (room.slots[1]) room.slots[1].romLocked = true;
@@ -903,7 +1030,7 @@ export class RoomManager {
   private broadcastSnapshot(room: RoomInstance): void {
     if (!this.io || !room.engine) return;
     const full = room.engine.getSnapshot();
-    const rulesKey = `${full.rules.slot1}+${full.rules.slot2}+${full.rules.randomAddedIds.join(',')}`;
+    const rulesKey = `${full.gameRomId}+${full.rules.slot1}+${full.rules.slot2}+${full.rules.randomAddedIds.join(',')}`;
     const includeRules = rulesKey !== room.lastSentRulesKey;
     if (includeRules) {
       room.lastSentRulesKey = rulesKey;
@@ -916,7 +1043,11 @@ export class RoomManager {
       rulesVersion: room.rulesVersion,
       lastSeq: [room.slots[0]?.lastSeq ?? 0, room.slots[1]?.lastSeq ?? 0],
     };
-    this.io.to(room.code).emit('battle:snapshot', packet);
+    if (includeRules) {
+      this.io.to(room.code).emit('battle:snapshot', packet);
+    } else {
+      this.io.to(room.code).volatile.emit('battle:snapshot', packet);
+    }
   }
 
   private serializeRoomForSlot(room: RoomInstance, viewerSlot: 0 | 1): RoomStatePayload {
@@ -955,6 +1086,9 @@ export class RoomManager {
       phase: room.phase,
       mySlot: viewerSlot,
       hostSlot: room.hostSlot,
+      gameRomId: room.gameRomId,
+      gameSelectMode: room.gameSelectMode,
+      gameVotes: [...room.gameVotes] as [GameRomId | null, GameRomId | null],
       mapId: room.mapId,
       isPublic: room.isPublic,
       isQuickMatch: room.isQuickMatch,
