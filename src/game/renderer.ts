@@ -1,6 +1,7 @@
 import { formatActionShort } from './fusion';
 import { GAME_ROMS, GAME_ROM_MAP } from './gameRoms';
 import { MAP_BY_ID } from './maps';
+import { formatModeHudStat, renderModeWorld } from './modeRenderers';
 import { LCD_PALETTES } from './palettes';
 import { drawPixelText, measurePixelText } from './pixelFont';
 import { ROM_MAP, ROM_MODULES } from './roms';
@@ -63,6 +64,7 @@ export interface LcdMenuState {
   isLocalSplitMode: boolean;
   viewerId: 0 | 1; // 0 in CPU/Online P1/Lab, 1 in Online P2
   showHitboxes: boolean;
+  showMonsterPath?: boolean;
   networkStatusLabel?: string;
   pingMs?: number;
   reconnecting?: boolean;
@@ -168,18 +170,18 @@ export class PixelRenderer {
   private renderBoot(progress: number): void {
     const targetY = 50;
     const dropY = Math.min(targetY, Math.floor(-14 + progress * 1.45 * (targetY + 14)));
-    const title = 'ROM MIX v2.0';
+    const title = 'ROM MIX v2.1';
     const w = measurePixelText(title, 2);
     drawPixelText(this.setPixel, title, Math.floor((SCREEN_W - w) / 2), dropY, 3, 2);
 
     if (progress > 0.55) {
-      this.fillRect(28, 68, 104, 1, 2);
-      const sub = 'GENRE FUSION';
+      this.fillRect(22, 68, 116, 1, 2);
+      const sub = 'GAME COLLECTION';
       const sw = measurePixelText(sub, 1);
       drawPixelText(this.setPixel, sub, Math.floor((SCREEN_W - sw) / 2), 75, 3, 1);
     }
     if (progress > 0.8) {
-      const cap = '10 GAMES + 30 RULES';
+      const cap = `${GAME_ROMS.length} GAMES + ${ROM_MODULES.length} RULES`;
       const cw = measurePixelText(cap, 1);
       drawPixelText(this.setPixel, cap, Math.floor((SCREEN_W - cw) / 2), 104, 2, 1);
     }
@@ -189,10 +191,10 @@ export class PixelRenderer {
     this.fillRect(0, 0, SCREEN_W, 34, 3);
     this.fillRect(4, 4, SCREEN_W - 8, 26, 0);
     this.strokeRect(6, 6, SCREEN_W - 12, 22, 2);
-    const title = 'ROM MIX v2';
+    const title = 'ROM MIX v2.1';
     const tw = measurePixelText(title, 2);
     drawPixelText(this.setPixel, title, Math.floor((SCREEN_W - tw) / 2), 9, 3, 2);
-    const sub = 'GENRE FUSION UNIT';
+    const sub = 'GAME COLLECTION UNIT';
     const sw = measurePixelText(sub, 1);
     drawPixelText(this.setPixel, sub, Math.floor((SCREEN_W - sw) / 2), 21, 2, 1);
 
@@ -231,25 +233,32 @@ export class PixelRenderer {
   }
 
   private renderGameSelect(menu: LcdMenuState): void {
+    const perPage = 10;
+    const page = Math.floor(menu.gameCursor / perPage);
+    const totalPages = Math.ceil(GAME_ROMS.length / perPage);
+    const startIdx = page * perPage;
+
     this.fillRect(0, 0, SCREEN_W, 14, 3);
-    drawPixelText(this.setPixel, 'SELECT GAME ROM', 6, 4, 0, 1);
+    drawPixelText(this.setPixel, `GAME ROM P${page + 1}/${totalPages}`, 6, 4, 0, 1);
     const modeTag = menu.gameSelectMode;
     const mw = measurePixelText(modeTag, 1);
     drawPixelText(this.setPixel, modeTag, SCREEN_W - mw - 5, 4, 1, 1);
 
-    // 5x2 grid for 10 GAME ROMs
+    // 5x2 grid per page (50 games across 5 pages)
     const gridX = 8;
-    const gridY = 22;
+    const gridY = 20;
     const cellW = 28;
-    const cellH = 34;
+    const cellH = 35;
 
-    for (let i = 0; i < GAME_ROMS.length; i++) {
-      const grom = GAME_ROMS[i];
-      const col = i % 5;
-      const row = Math.floor(i / 5);
+    for (let slot = 0; slot < perPage; slot++) {
+      const idx = startIdx + slot;
+      if (idx >= GAME_ROMS.length) break;
+      const grom = GAME_ROMS[idx];
+      const col = slot % 5;
+      const row = Math.floor(slot / 5);
       const cx = gridX + col * (cellW + 1);
       const cy = gridY + row * (cellH + 3);
-      const isCursor = i === menu.gameCursor;
+      const isCursor = idx === menu.gameCursor;
 
       if (isCursor) {
         this.fillRect(cx, cy, cellW, cellH, 3);
@@ -258,7 +267,7 @@ export class PixelRenderer {
         drawPixelText(this.setPixel, grom.code, cx + 5, cy + 25, 1, 1);
       } else {
         this.fillRect(cx, cy, cellW, cellH, 1);
-        this.strokeRect(cx, cy, cellW, cellH, 2);
+        this.strokeRect(cx, cy, cellW, cellH, grom.isFlagship ? 3 : 2);
         this.drawIcon(grom.iconBitmap, cx + 10, cy + 5, 3);
         drawPixelText(this.setPixel, grom.shortName, cx + 5, cy + 17, 3, 1);
         drawPixelText(this.setPixel, grom.code, cx + 5, cy + 25, 2, 1);
@@ -266,10 +275,11 @@ export class PixelRenderer {
     }
 
     const focused = GAME_ROMS[menu.gameCursor] ?? GAME_ROMS[0];
-    this.fillRect(0, 102, SCREEN_W, 42, 3);
-    drawPixelText(this.setPixel, `${focused.code}:${focused.name}`, 6, 106, 0, 1);
-    drawPixelText(this.setPixel, focused.perspective, 6, 116, 1, 1);
-    drawPixelText(this.setPixel, focused.victoryText.slice(0, 24), 6, 125, 0, 1);
+    this.fillRect(0, 100, SCREEN_W, 44, 3);
+    const sp = focused.isFlagship ? ' [SP]' : '';
+    drawPixelText(this.setPixel, `${focused.code}:${focused.name}${sp}`.slice(0, 25), 6, 104, 0, 1);
+    drawPixelText(this.setPixel, `${focused.category} | ${focused.perspective}`, 6, 114, 1, 1);
+    drawPixelText(this.setPixel, focused.victoryText.slice(0, 25), 6, 123, 0, 1);
     drawPixelText(this.setPixel, 'A:SET GAME  B:BACK', 6, 134, 1, 1);
   }
 
@@ -397,12 +407,20 @@ export class PixelRenderer {
     drawPixelText(this.setPixel, r2.shortName, 123, yRule + 8, 0, 1);
 
     // Step-by-step load sequence
-    const lines: { text: string; activeAt: number; tone: 0 | 1 | 2 | 3 }[] = [
-      { text: `GAME ROM LOADED: ${grom.shortName}`, activeAt: 0.05, tone: 3 },
-      { text: `RULE ROM 1 LOADED: ${r1.shortName}`, activeAt: 0.22, tone: 3 },
-      { text: `RULE ROM 2 LOADED: ${r2.shortName}`, activeAt: 0.38, tone: 3 },
-      { text: 'FUSION PROCESSING...', activeAt: 0.54, tone: 2 },
-    ];
+    const isRun = grom.id === 'GAME_050';
+    const lines: { text: string; activeAt: number; tone: 0 | 1 | 2 | 3 }[] = isRun
+      ? [
+          { text: 'UNKNOWN ENTITY DETECTED', activeAt: 0.05, tone: 3 },
+          { text: `RULE1:${r1.shortName}  RULE2:${r2.shortName}`, activeAt: 0.25, tone: 3 },
+          { text: 'MONSTER ACTIVE', activeAt: 0.45, tone: 2 },
+          { text: 'ESCAPE OR FIGHT', activeAt: 0.6, tone: 3 },
+        ]
+      : [
+          { text: `GAME ROM LOADED: ${grom.shortName}`, activeAt: 0.05, tone: 3 },
+          { text: `RULE ROM 1 LOADED: ${r1.shortName}`, activeAt: 0.22, tone: 3 },
+          { text: `RULE ROM 2 LOADED: ${r2.shortName}`, activeAt: 0.38, tone: 3 },
+          { text: 'FUSION PROCESSING...', activeAt: 0.54, tone: 2 },
+        ];
 
     let yCursor = 46;
     for (const ln of lines) {
@@ -417,7 +435,7 @@ export class PixelRenderer {
       this.fillRect(22, 94, Math.floor(116 * Math.min(1, progress / 0.75)), 4, 3);
     } else {
       this.fillRect(8, 86, 144, 13, 3);
-      const genHdr = 'NEW GAME GENERATED!';
+      const genHdr = isRun ? 'ESCAPE PROTOCOL LIVE!' : 'NEW GAME GENERATED!';
       const gw = measurePixelText(genHdr, 1);
       drawPixelText(this.setPixel, genHdr, Math.floor((SCREEN_W - gw) / 2), 90, 0, 1);
 
@@ -472,11 +490,17 @@ export class PixelRenderer {
       (snap.gameRomId === 'GAME_002' || snap.gameRomId === 'GAME_007' || snap.rules.darkFog);
 
     if (needsSplitForScroll) {
-      this.renderViewport(snap, 0, 0, 79, shakeX, shakeY, menu.showHitboxes);
-      this.renderViewport(snap, 1, 81, 79, shakeX, shakeY, menu.showHitboxes);
+      this.renderViewport(snap, 0, 0, 79, shakeX, shakeY, menu.showHitboxes, menu.showMonsterPath);
+      this.renderViewport(snap, 1, 81, 79, shakeX, shakeY, menu.showHitboxes, menu.showMonsterPath);
       this.fillRect(79, HUD_TOP_H, 2, ARENA_H, 3);
     } else {
-      this.renderViewport(snap, menu.viewerId, 0, SCREEN_W, shakeX, shakeY, menu.showHitboxes);
+      this.renderViewport(snap, menu.viewerId, 0, SCREEN_W, shakeX, shakeY, menu.showHitboxes, menu.showMonsterPath);
+    }
+
+    // RUN Slow-motion & Critical Kill pulse banner
+    if (snap.modeData?.runSlowMoTimer && snap.modeData.runSlowMoTimer > 0) {
+      this.fillRect(36, HUD_TOP_H + 6, 88, 11, 3);
+      drawPixelText(this.setPixel, 'ENTITY SLAIN!', 47, HUD_TOP_H + 8, 0, 1);
     }
 
     // Hit flash inversion
@@ -572,39 +596,44 @@ export class PixelRenderer {
       return;
     }
 
+    const num = Number(snap.gameRomId.replace('GAME_', ''));
     let stat = `${p.points}`;
-    switch (snap.gameRomId) {
-      case 'GAME_002': {
-        const pct = Math.min(100, Math.max(0, Math.round((p.progress / 1000) * 100)));
-        stat = `${pct}%`;
-        break;
+    if (num >= 11) {
+      stat = formatModeHudStat(snap, p);
+    } else {
+      switch (snap.gameRomId) {
+        case 'GAME_002': {
+          const pct = Math.min(100, Math.max(0, Math.round((p.progress / 1000) * 100)));
+          stat = `${pct}%`;
+          break;
+        }
+        case 'GAME_003':
+          stat = `L${p.lap}/3`;
+          break;
+        case 'GAME_004':
+          stat = `${p.points}G`;
+          break;
+        case 'GAME_005':
+          stat = `${p.points}G S${p.seeds}`;
+          break;
+        case 'GAME_006':
+          stat = `${p.points}/5`;
+          break;
+        case 'GAME_007': {
+          const pct = Math.min(100, Math.max(0, Math.round((p.progress / 1000) * 100)));
+          stat = `${pct}%`;
+          break;
+        }
+        case 'GAME_008':
+          stat = p.carryingOreValue > 0 ? `${p.points}+${p.carryingOreValue}` : `${p.points}G`;
+          break;
+        case 'GAME_009':
+          stat = `${p.points}GL`;
+          break;
+        case 'GAME_010':
+          stat = `D${Math.round(p.progress / 10)}%`;
+          break;
       }
-      case 'GAME_003':
-        stat = `L${p.lap}/3`;
-        break;
-      case 'GAME_004':
-        stat = `${p.points}G`;
-        break;
-      case 'GAME_005':
-        stat = `${p.points}G S${p.seeds}`;
-        break;
-      case 'GAME_006':
-        stat = `${p.points}/5`;
-        break;
-      case 'GAME_007': {
-        const pct = Math.min(100, Math.max(0, Math.round((p.progress / 1000) * 100)));
-        stat = `${pct}%`;
-        break;
-      }
-      case 'GAME_008':
-        stat = p.carryingOreValue > 0 ? `${p.points}+${p.carryingOreValue}` : `${p.points}G`;
-        break;
-      case 'GAME_009':
-        stat = `${p.points}GL`;
-        break;
-      case 'GAME_010':
-        stat = `D${Math.round(p.progress / 10)}%`;
-        break;
     }
 
     const txt = `${label}:${stat}`;
@@ -648,7 +677,8 @@ export class PixelRenderer {
     vpW: number,
     shakeX: number,
     shakeY: number,
-    showHitboxes: boolean
+    showHitboxes: boolean,
+    showMonsterPath = false
   ): void {
     const viewer = snap.players[viewerId];
     const camX =
@@ -692,7 +722,25 @@ export class PixelRenderer {
       }
     };
 
-    // 1. Genre Background & World Terrain
+    const gameNum = Number(snap.gameRomId.replace('GAME_', ''));
+    if (gameNum >= 11) {
+      renderModeWorld(
+        snap,
+        viewerId,
+        vpX,
+        vpW,
+        {
+          setPixel: this.setPixel,
+          fillRect: this.fillRect.bind(this),
+          strokeRect: this.strokeRect.bind(this),
+          drawClippedRect,
+          drawClippedPixel,
+        },
+        showMonsterPath
+      );
+    }
+
+    // 1. Legacy Genre Background & World Terrain (GAME_001..GAME_010)
     switch (snap.gameRomId) {
       case 'GAME_001': {
         const map = MAP_BY_ID[snap.mapId];
@@ -979,8 +1027,10 @@ export class PixelRenderer {
       }
     }
 
-    // 4. Players
+    // 4. Players (hide avatars on pure board/auction modes or dead/escaped players)
+    const hideAvatarMode = (gameNum >= 29 && gameNum <= 36) || gameNum === 44;
     for (const p of snap.players) {
+      if (hideAvatarMode || !p.alive || p.escaped) continue;
       if (p.hitFlashTimer > 0 && snap.tick % 2 === 0) continue;
       if (snap.rules.darkFog && p.id !== viewerId) {
         const dist = Math.hypot(

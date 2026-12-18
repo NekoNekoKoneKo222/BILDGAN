@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchSize: 'MEDIUM',
   renderQuality: 'HIGH',
   showNetworkInfo: true,
+  shooterAimMode: 'MOVE_DIR',
   keyBindings: {
     left: 'ArrowLeft',
     right: 'ArrowRight',

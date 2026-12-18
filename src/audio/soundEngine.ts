@@ -169,6 +169,21 @@ class SoundEngine {
         this.playToneAt(880, now + 0.06, 0.06, 'square', this.seGain, 0.45);
         this.playToneAt(1318.5, now + 0.12, 0.14, 'square', this.seGain, 0.45);
         break;
+      case 'heartbeat':
+        this.playToneAt(72, now, 0.06, 'triangle', this.seGain, 0.65);
+        this.playToneAt(60, now + 0.09, 0.08, 'triangle', this.seGain, 0.45);
+        break;
+      case 'monster_spot':
+        this.playSweep(180, 740, 0.18, 'sawtooth');
+        break;
+      case 'turn_move':
+        this.playToneAt(440, now, 0.035, 'triangle', this.seGain, 0.35);
+        break;
+      case 'escape':
+        this.playToneAt(523.25, now, 0.07, 'square', this.seGain, 0.45);
+        this.playToneAt(659.25, now + 0.07, 0.07, 'square', this.seGain, 0.45);
+        this.playToneAt(1046.5, now + 0.14, 0.2, 'square', this.seGain, 0.5);
+        break;
     }
   }
 

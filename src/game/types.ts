@@ -24,52 +24,44 @@ export const MAX_COPIES_PER_PLAYER = 2;
 export const MAX_PARTICLES_TOTAL = 40;
 export const MAX_COINS_TOTAL = 5;
 export const MONEY_TARGET_POINTS = 5;
+export const MAX_RUN_MONSTER_CLONES = 3;
 
 export type GameRomId =
-  | 'GAME_001'
-  | 'GAME_002'
-  | 'GAME_003'
-  | 'GAME_004'
-  | 'GAME_005'
-  | 'GAME_006'
-  | 'GAME_007'
-  | 'GAME_008'
-  | 'GAME_009'
-  | 'GAME_010';
+  | 'GAME_001' | 'GAME_002' | 'GAME_003' | 'GAME_004' | 'GAME_005'
+  | 'GAME_006' | 'GAME_007' | 'GAME_008' | 'GAME_009' | 'GAME_010'
+  | 'GAME_011' | 'GAME_012' | 'GAME_013' | 'GAME_014' | 'GAME_015'
+  | 'GAME_016' | 'GAME_017' | 'GAME_018' | 'GAME_019' | 'GAME_020'
+  | 'GAME_021' | 'GAME_022' | 'GAME_023' | 'GAME_024' | 'GAME_025'
+  | 'GAME_026' | 'GAME_027' | 'GAME_028' | 'GAME_029' | 'GAME_030'
+  | 'GAME_031' | 'GAME_032' | 'GAME_033' | 'GAME_034' | 'GAME_035'
+  | 'GAME_036' | 'GAME_037' | 'GAME_038' | 'GAME_039' | 'GAME_040'
+  | 'GAME_041' | 'GAME_042' | 'GAME_043' | 'GAME_044' | 'GAME_045'
+  | 'GAME_046' | 'GAME_047' | 'GAME_048' | 'GAME_049' | 'GAME_050';
+
+export type GameCategory =
+  | 'ACTION'
+  | 'SPORTS'
+  | 'RACING'
+  | 'WORK'
+  | 'DAILY LIFE'
+  | 'PUZZLE'
+  | 'HORROR'
+  | 'SURVIVAL'
+  | 'SPECIAL';
 
 export type GameSelectMode = 'HOST' | 'RANDOM' | 'VOTE';
 
+export type MatchTimePreset = 'QUICK' | 'NORMAL' | 'LONG' | 'CUSTOM';
+
+export type ShooterAimMode = 'MOVE_DIR' | 'AUTO_AIM' | 'MOUSE_AIM' | 'TOUCH_DIR';
+
 export type RomId =
-  | 'ROM_001'
-  | 'ROM_002'
-  | 'ROM_003'
-  | 'ROM_004'
-  | 'ROM_005'
-  | 'ROM_006'
-  | 'ROM_007'
-  | 'ROM_008'
-  | 'ROM_009'
-  | 'ROM_010'
-  | 'ROM_011'
-  | 'ROM_012'
-  | 'ROM_013'
-  | 'ROM_014'
-  | 'ROM_015'
-  | 'ROM_016'
-  | 'ROM_017'
-  | 'ROM_018'
-  | 'ROM_019'
-  | 'ROM_020'
-  | 'ROM_021'
-  | 'ROM_022'
-  | 'ROM_023'
-  | 'ROM_024'
-  | 'ROM_025'
-  | 'ROM_026'
-  | 'ROM_027'
-  | 'ROM_028'
-  | 'ROM_029'
-  | 'ROM_030';
+  | 'ROM_001' | 'ROM_002' | 'ROM_003' | 'ROM_004' | 'ROM_005'
+  | 'ROM_006' | 'ROM_007' | 'ROM_008' | 'ROM_009' | 'ROM_010'
+  | 'ROM_011' | 'ROM_012' | 'ROM_013' | 'ROM_014' | 'ROM_015'
+  | 'ROM_016' | 'ROM_017' | 'ROM_018' | 'ROM_019' | 'ROM_020'
+  | 'ROM_021' | 'ROM_022' | 'ROM_023' | 'ROM_024' | 'ROM_025'
+  | 'ROM_026' | 'ROM_027' | 'ROM_028' | 'ROM_029' | 'ROM_030';
 
 export type RomCategory = 'WEAPON' | 'PHYSICS' | 'FIELD' | 'RULE' | 'META' | 'SPECIAL';
 
@@ -90,9 +82,40 @@ export type ActionId =
   | 'FREEZE'
   | 'COPY';
 
-export type VictoryMode = 'KO' | 'POINTS' | 'GOAL' | 'SCORE_TIME';
+export type RuleEventType =
+  | 'ON_ATTACK'
+  | 'ON_HIT'
+  | 'ON_DAMAGE'
+  | 'ON_MOVE'
+  | 'ON_COLLISION'
+  | 'ON_SCORE'
+  | 'ON_COLLECT'
+  | 'ON_DROP'
+  | 'ON_BUILD'
+  | 'ON_DESTROY'
+  | 'ON_SELL'
+  | 'ON_CRAFT'
+  | 'ON_TURN_START'
+  | 'ON_TURN_END'
+  | 'ON_DEATH'
+  | 'ON_RESPAWN'
+  | 'ON_GAME_END';
 
-export type CameraMode = 'FIXED' | 'VERTICAL_SCROLL_INDEPENDENT';
+export type RuleObjectClass =
+  | 'PLAYER'
+  | 'ENEMY'
+  | 'NPC'
+  | 'ITEM'
+  | 'PROJECTILE'
+  | 'OBSTACLE'
+  | 'GOAL'
+  | 'ZONE'
+  | 'VEHICLE'
+  | 'BLOCK';
+
+export type VictoryMode = 'KO' | 'POINTS' | 'GOAL' | 'SCORE_TIME' | 'SURVIVAL' | 'ESCAPE';
+
+export type CameraMode = 'FIXED' | 'VERTICAL_SCROLL_INDEPENDENT' | 'TOP_DOWN_FOLLOW';
 
 export interface GameRomModule {
   id: GameRomId;
@@ -100,14 +123,18 @@ export interface GameRomModule {
   code: string;
   name: string;
   shortName: string;
-  perspective: 'SIDE_2D' | 'TOP_DOWN' | 'VERTICAL_SCROLL';
+  category: GameCategory;
+  perspective: 'SIDE_2D' | 'TOP_DOWN' | 'VERTICAL_SCROLL' | 'BOARD';
   cameraMode: CameraMode;
+  isTurnBased?: boolean;
+  isFlagship?: boolean;
   description: string;
   victoryText: string;
   controlsText: string;
   primaryActionLabel: string;
   defaultRoundsToWin: number;
   defaultDurationSec: number;
+  recommendedRules: RomId[];
   iconBitmap: number[];
 }
 
@@ -171,6 +198,13 @@ export interface RomModule {
   onEvent?: (eventType: string, payload: unknown) => void;
 }
 
+export interface RuleAdaptEntry {
+  romId: RomId;
+  compatible: boolean;
+  effectText: string;
+  fallbackText?: string;
+}
+
 export interface FusedRules {
   gameRomId: GameRomId;
   generatedTitle: string;
@@ -209,6 +243,7 @@ export interface FusedRules {
   actions: ActionId[]; // Available primary/rule actions
   specialNotes: string[];
   summaryLines: string[];
+  ruleAdaptations?: RuleAdaptEntry[];
 }
 
 export type MapId = 'CLASSIC_ARENA' | 'PLATFORM_TOWER' | 'FACTORY' | 'MIRROR_ROOM' | 'EMPTY_WORLD';
@@ -233,6 +268,8 @@ export interface PlayerInput {
   a: boolean;
   b: boolean;
   select: boolean;
+  aimX?: number; // 0..160 optional canvas aim X
+  aimY?: number; // 0..120 optional canvas aim Y
 }
 
 export interface CloneHistoryFrame {
@@ -259,7 +296,7 @@ export interface PlayerState {
   h: number;
   facing: 1 | -1;
   facingY: -1 | 0 | 1;
-  angle: number; // Used in RACE
+  angle: number; // Used in RACE/GOLF/SHOOTER
   speed: number;
   gravityDir: 1 | -1;
   grounded: boolean;
@@ -299,10 +336,20 @@ export interface PlayerState {
   timeStamina: number;
   timeActive: boolean;
   crouching: boolean;
+  alive: boolean;
+  escaped: boolean;
+  stamina: number;
+  carryKind?: string;
+  carryData?: number;
+  cursorX: number;
+  cursorY: number;
   prevA: boolean;
   prevB: boolean;
   prevSelect: boolean;
   prevUp: boolean;
+  prevDown: boolean;
+  prevLeft: boolean;
+  prevRight: boolean;
   history: CloneHistoryFrame[];
 }
 
@@ -387,7 +434,7 @@ export interface BallEntity {
   id: number;
   x: number;
   y: number;
-  z: number; // Height above court in TENNIS
+  z: number; // Height above court in TENNIS/GOLF/BOWLING
   vx: number;
   vy: number;
   vz: number;
@@ -440,8 +487,11 @@ export interface WorldObstacle {
   y: number;
   w: number;
   h: number;
-  kind: 'TREE' | 'ROCK' | 'RAMP' | 'WALL' | 'PLATFORM' | 'BREAKABLE';
+  kind: 'TREE' | 'ROCK' | 'RAMP' | 'WALL' | 'PLATFORM' | 'BREAKABLE' | 'FIRE' | 'TRASH' | 'BED' | 'CAT' | 'FOOD';
   broken?: boolean;
+  hp?: number;
+  value?: number;
+  ownerId?: 0 | 1 | null;
 }
 
 export interface ParticleEntity {
@@ -454,6 +504,173 @@ export interface ParticleEntity {
   maxLife: number;
   tone: 1 | 2 | 3;
   size: 1 | 2;
+}
+
+// === v2.1 RUN & MULTI-GENRE DATA STRUCTURES ===
+
+export type RunStageId =
+  | 'LABORATORY'
+  | 'FOREST'
+  | 'SCHOOL'
+  | 'WAREHOUSE'
+  | 'BROKEN_FACTORY'
+  | 'INFINITE_CORRIDOR'
+  | 'CORRUPTED_WORLD';
+
+export type RunMonsterType = 'CHASER' | 'BREAKER' | 'FLYER' | 'GLITCH' | 'MIMIC';
+
+export type RunMode =
+  | 'NORMAL'
+  | 'MUTATION'
+  | 'IMMORTAL'
+  | 'HUNT'
+  | 'ENDLESS'
+  | 'PLAYER_MONSTER';
+
+export type MonsterAiState =
+  | 'PATROL'
+  | 'SEARCH'
+  | 'INVESTIGATE'
+  | 'CHASE'
+  | 'ATTACK'
+  | 'STUN'
+  | 'LOST'
+  | 'DEAD';
+
+export interface RunMonsterEntity {
+  id: number;
+  type: RunMonsterType;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  state: MonsterAiState;
+  targetPlayerId: 0 | 1 | null;
+  lastKnownX: number;
+  lastKnownY: number;
+  stunTimer: number;
+  attackCooldown: number;
+  teleportCooldown: number;
+  teleportWindup: number;
+  teleportTargetX: number;
+  teleportTargetY: number;
+  mimicCooldown: number;
+  speedBonus: number;
+  isClone: boolean;
+  isHumanControlled?: boolean;
+  path?: [number, number][];
+}
+
+export interface RunNoisePing {
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  sourceId: 0 | 1 | null;
+}
+
+export interface NpcEntity {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  kind: 'CUSTOMER' | 'RESCUE' | 'CAT' | 'PASSENGER' | 'JUDGE' | 'CAR';
+  state: number; // e.g., 0=idle, 1=seeking/held, 2=done
+  timer: number;
+  targetX: number;
+  targetY: number;
+  value: number;
+}
+
+export interface ModeGenericItem {
+  id: number;
+  x: number;
+  y: number;
+  vx?: number;
+  vy?: number;
+  kind: string;
+  value: number;
+  ownerId: 0 | 1 | null;
+  state: number;
+  timer: number;
+  label?: string;
+}
+
+export interface TurnBasedState {
+  currentTurn: 0 | 1;
+  turnTimer: number;
+  selectedCell?: [number, number] | null;
+  board?: (string | number)[][];
+  cards?: { value: number; faceUp: boolean; matchedBy: 0 | 1 | null }[];
+  flippedIndices?: number[];
+  revealTimer?: number;
+  extraLabel?: string;
+  guessHistory?: { guess: string; exact: number; partial: number; ownerId: 0 | 1 }[];
+  secretCode?: string;
+  coolDowns?: [number, number];
+}
+
+export interface TetrisBoardState {
+  grids: [number[][], number[][]]; // 10 cols x 14 rows each
+  active: [
+    { kind: number; x: number; y: number; rot: number } | null,
+    { kind: number; x: number; y: number; rot: number } | null
+  ];
+  dropTimers: [number, number];
+  lines: [number, number];
+}
+
+export interface TerritoryState {
+  cols: number;
+  rows: number;
+  cells: number[]; // -1 = neutral, 0 = p1, 1 = p2
+}
+
+export interface ModeExtraState {
+  runStageId?: RunStageId;
+  runMode?: RunMode;
+  runMonsterType?: RunMonsterType;
+  runMonsterAiEnabled?: boolean;
+  runExitOpen?: boolean;
+  runKeyPos?: { x: number; y: number; collected: boolean };
+  runNoisePings?: RunNoisePing[];
+  runSlowMoTimer?: number;
+  runKillCount?: [number, number];
+  runBuffTimers?: [number, number];
+  heartbeatRate?: number; // 0..1
+  monsters?: RunMonsterEntity[];
+  npcs?: NpcEntity[];
+  items?: ModeGenericItem[];
+  turnState?: TurnBasedState;
+  tetris?: TetrisBoardState;
+  territory?: TerritoryState;
+  weatherKind?: 'NONE' | 'METEOR' | 'WIND' | 'FLOOD' | 'LIGHTNING';
+  weatherTimer?: number;
+  weatherDir?: number;
+  balanceTilt?: number; // -1..1
+  balanceStays?: [number, number];
+  towerBlocks?: { ownerId: 0 | 1; x: number; y: number; w: number; h: number }[];
+  towerHoldTimers?: [number, number];
+  golfHole?: [number, number];
+  golfStrokes?: [number, number];
+  golfFinished?: [boolean, boolean];
+  bowlingFrame?: number;
+  bowlingPins?: boolean[][]; // 10 pins per player
+  tugRopePos?: number; // -50..50
+  tugMeter?: [number, number];
+  hideSeeker?: 0 | 1;
+  hidePrepTimer?: number;
+  auctionItemValue?: number;
+  auctionBids?: [number, number];
+  auctionPhaseTimer?: number;
+  trainSwitches?: number[];
+  elevatorFloors?: [number, number];
+  hudNote?: string;
 }
 
 export interface SoundEvent {
@@ -479,7 +696,11 @@ export interface SoundEvent {
     | 'boost'
     | 'trap'
     | 'freeze'
-    | 'score';
+    | 'score'
+    | 'heartbeat'
+    | 'monster_spot'
+    | 'turn_move'
+    | 'escape';
 }
 
 export interface GameSnapshot {
@@ -492,6 +713,7 @@ export interface GameSnapshot {
   roundTimeLeft: number;
   matchTimeLeft: number;
   mapId: MapId;
+  staticVersion?: number;
   rules: FusedRules;
   players: [PlayerState, PlayerState];
   bullets: BulletEntity[];
@@ -506,8 +728,9 @@ export interface GameSnapshot {
   farmPlots: FarmPlotEntity[];
   ores: OreNodeEntity[];
   obstacles: WorldObstacle[];
-  mazeGrid?: number[][]; // 0=path, 1=wall, 2=breakable, 3=exit
+  mazeGrid?: number[][]; // 0=path, 1=wall, 2=breakable, 3=exit, 4=safezone
   mazeExit?: { x: number; y: number };
+  modeData?: ModeExtraState;
   goalCooldown: number;
   serveOwner: 0 | 1;
   particles: ParticleEntity[];
@@ -532,7 +755,7 @@ export type RoomPhase =
   | 'ROM_CHANGE'
   | 'MATCH_RESULT';
 
-export type CpuDifficulty = 'EASY' | 'NORMAL' | 'HARD';
+export type CpuDifficulty = 'EASY' | 'NORMAL' | 'HARD' | 'EXPERT';
 
 export type PaletteId = 'DMG_GREEN' | 'POCKET_OLIVE' | 'LIGHT_CYAN' | 'HIGH_CONTRAST';
 export type ShellColorId = 'CLASSIC_GRAY' | 'ATOMIC_PURPLE' | 'MIDNIGHT_BLACK' | 'FOREST_GREEN' | 'SUNSET_YELLOW';
@@ -561,6 +784,7 @@ export interface GameSettings {
   touchSize: TouchSizeId;
   renderQuality: RenderQuality;
   showNetworkInfo: boolean;
+  shooterAimMode: ShooterAimMode;
   keyBindings: KeyBindings;
 }
 

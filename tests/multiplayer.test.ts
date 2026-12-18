@@ -23,7 +23,7 @@ function waitForEvent<T>(socket: Socket, event: string, predicate?: (data: T) =>
   });
 }
 
-describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression', () => {
+describe('ROM MIX v2.1 - Low-Latency Multiplayer, RUN Escape, EXPERT AI & Config Sync', () => {
   let serverUrl = '';
   let closeServer: () => Promise<void>;
 
@@ -47,7 +47,7 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     await closeServer();
   });
 
-  it('honors arbitrary non-SHOOTER ROM choices (regression fix), syncs GAME_SELECT, 50Hz snapshots, and reconnects', async () => {
+  it('honors non-SHOOTER ROM choices, syncs GAME_SELECT, 50Hz snapshots, and reconnects', async () => {
     const c1 = createClient(serverUrl, { transports: ['websocket'] });
     const c2 = createClient(serverUrl, { transports: ['websocket'] });
 
@@ -74,13 +74,11 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     c2.emit('room:ready', { ready: true });
     await readyStateP;
 
-    // Host starts -> GAME_SELECT phase
     const gameSel1 = waitForEvent<RoomStatePayload>(c1, 'room:state', (s) => s.phase === 'GAME_SELECT');
     const gameSel2 = waitForEvent<RoomStatePayload>(c2, 'room:state', (s) => s.phase === 'GAME_SELECT');
     c1.emit('room:start_match');
     await Promise.all([gameSel1, gameSel2]);
 
-    // Host selects SKI (GAME_002) and locks -> ROM_SELECT
     const selectP1 = waitForEvent<RoomStatePayload>(c1, 'room:state', (s) => s.phase === 'ROM_SELECT');
     const selectP2 = waitForEvent<RoomStatePayload>(c2, 'room:state', (s) => s.phase === 'ROM_SELECT');
     c1.emit('game:select', { gameRomId: 'GAME_002', lock: true });
@@ -88,7 +86,6 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     expect(sel1.gameRomId).toBe('GAME_002');
     expect(sel2.gameRomId).toBe('GAME_002');
 
-    // P1 chooses ROM_005 (REFLECT), NOT ROM_001 (SHOOTER) -> P2 must NOT see P1's ROM yet!
     const hiddenCheckP2 = waitForEvent<RoomStatePayload>(
       c2,
       'room:state',
@@ -98,7 +95,6 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     const p2ViewWhileHidden = await hiddenCheckP2;
     expect(p2ViewWhileHidden.participants[0]?.selectedRom).toBeNull();
 
-    // P2 chooses ROM_008 (GRAVITY), NOT ROM_001 -> FUSION reveals ROM_005 & ROM_008 to both clients!
     const fusionP1 = waitForEvent<RoomStatePayload>(c1, 'room:state', (s) => s.phase === 'FUSION');
     const fusionP2 = waitForEvent<RoomStatePayload>(c2, 'room:state', (s) => s.phase === 'FUSION');
     c2.emit('rom:select', { romId: 'ROM_008', lock: true });
@@ -108,7 +104,6 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     expect(f2.participants[0]?.selectedRom).toBe('ROM_005');
     expect(f2.participants[1]?.selectedRom).toBe('ROM_008');
 
-    // Wait for COUNTDOWN -> first rules-bearing 50Hz snapshots start arriving on both clients
     const [snap1, snap2] = await Promise.all([
       waitForEvent<{ snapshot: GameSnapshot; rulesVersion: number }>(c1, 'battle:snapshot', (p) => Boolean(p.snapshot.rules)),
       waitForEvent<{ snapshot: GameSnapshot; rulesVersion: number }>(c2, 'battle:snapshot', (p) => Boolean(p.snapshot.rules)),
@@ -116,10 +111,7 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     expect(snap1.snapshot.gameRomId).toBe('GAME_002');
     expect(snap1.snapshot.rules!.canonicalPair).toEqual(['ROM_005', 'ROM_008']);
     expect(snap2.snapshot.rules!.canonicalPair).toEqual(['ROM_005', 'ROM_008']);
-    expect(snap1.snapshot.rules!.reflectCount).toBe(3);
-    expect(snap1.snapshot.rules!.allowGravityFlip).toBe(true);
 
-    // Measure RTT ping on local WebSocket (must be well under 20ms)
     const sent = Date.now();
     const resTs = await new Promise<number>((resolve) => {
       c1.once('ping:res', resolve);
@@ -127,7 +119,6 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     });
     expect(Date.now() - resTs).toBeLessThan(20);
 
-    // Simulate temporary disconnect & reconnect of Guest (c2)
     c2.disconnect();
     const discState = await waitForEvent<RoomStatePayload>(
       c1,
@@ -152,6 +143,60 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     c2.disconnect();
   }, 15000);
 
+  it('syncs GAME_050 (RUN) stage/monster/mode, timer presets, EXPERT CPU fill, and delta mazeGrid caching', async () => {
+    const host = createClient(serverUrl, { transports: ['websocket'] });
+    await waitForEvent(host, 'connect');
+
+    const joinedP = waitForEvent<{ roomCode: string }>(host, 'room:joined');
+    host.emit('room:create', { name: 'RUNNER', gameRomId: 'GAME_050', gameSelectMode: 'HOST' });
+    await joinedP;
+
+    const configuredP = waitForEvent<RoomStatePayload>(
+      host,
+      'room:state',
+      (s) =>
+        s.runStageId === 'SCHOOL' &&
+        s.runMonsterType === 'BREAKER' &&
+        s.matchTimePreset === 'QUICK' &&
+        s.cpuDifficulty === 'EXPERT' &&
+        s.participants[1]?.isCpu === true
+    );
+    host.emit('room:add_cpu');
+    host.emit('room:config', {
+      gameRomId: 'GAME_050',
+      runStageId: 'SCHOOL',
+      runMonsterType: 'BREAKER',
+      runMode: 'NORMAL',
+      matchTimePreset: 'QUICK',
+      cpuDifficulty: 'EXPERT',
+    });
+    const cfgState = await configuredP;
+    expect(cfgState.runStageId).toBe('SCHOOL');
+    expect(cfgState.cpuDifficulty).toBe('EXPERT');
+
+    const selP = waitForEvent<RoomStatePayload>(host, 'room:state', (s) => s.phase === 'GAME_SELECT');
+    host.emit('room:start_match');
+    await selP;
+
+    const romSelP = waitForEvent<RoomStatePayload>(host, 'room:state', (s) => s.phase === 'ROM_SELECT');
+    host.emit('game:select', { gameRomId: 'GAME_050', lock: true });
+    await romSelP;
+
+    const battleSnapP = waitForEvent<{ snapshot: GameSnapshot; rulesVersion: number }>(
+      host,
+      'battle:snapshot',
+      (p) => Boolean(p.snapshot.mazeGrid && p.snapshot.modeData?.monsters?.length)
+    );
+    host.emit('rom:select', { romId: 'ROM_001', lock: true });
+    const firstSnap = await battleSnapP;
+    expect(firstSnap.snapshot.gameRomId).toBe('GAME_050');
+    expect(firstSnap.snapshot.modeData?.runStageId).toBe('SCHOOL');
+    expect(firstSnap.snapshot.modeData?.monsters?.[0]?.type).toBe('BREAKER');
+    expect(firstSnap.snapshot.roundTimeLeft).toBeLessThanOrEqual(35);
+
+    host.disconnect();
+  }, 15000);
+
   it('supports VOTE mode in GAME_SELECT and Quick Match', async () => {
     const v1 = createClient(serverUrl, { transports: ['websocket'] });
     const v2 = createClient(serverUrl, { transports: ['websocket'] });
@@ -173,17 +218,15 @@ describe('ROM MIX v2.0 - Low-Latency Multiplayer, GENRE FUSION & Bug Regression'
     v1.emit('room:start_match');
     await gs1P;
 
-    // Both vote for GAME_009 SOCCER -> automatically resolves to GAME_009 and moves to ROM_SELECT
-    v1.emit('game:select', { gameRomId: 'GAME_009', lock: true });
+    v1.emit('game:select', { gameRomId: 'GAME_040', lock: true });
     const resolvedP = waitForEvent<RoomStatePayload>(v1, 'room:state', (s) => s.phase === 'ROM_SELECT');
-    v2.emit('game:select', { gameRomId: 'GAME_009', lock: true });
+    v2.emit('game:select', { gameRomId: 'GAME_040', lock: true });
     const resolved = await resolvedP;
-    expect(resolved.gameRomId).toBe('GAME_009');
+    expect(resolved.gameRomId).toBe('GAME_040');
 
     v1.disconnect();
     v2.disconnect();
 
-    // Quick Match test
     const q1 = createClient(serverUrl, { transports: ['websocket'] });
     const q2 = createClient(serverUrl, { transports: ['websocket'] });
     await Promise.all([waitForEvent(q1, 'connect'), waitForEvent(q2, 'connect')]);

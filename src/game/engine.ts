@@ -1,6 +1,22 @@
 import { fuseRoms, getEligibleRandomRomIds } from './fusion';
 import { GAME_ROM_MAP } from './gameRoms';
 import { MAP_BY_ID } from './maps';
+import { ModeEngineContext } from './modes/shared';
+import {
+  damageRunMonster,
+  emitRunNoise,
+  initRunWorld,
+  stepRunMode,
+  tryCloneRunMonster,
+} from './modes/runMode';
+import { initSportsWorld, stepSportsModes } from './modes/sportsModes';
+import { initWorkWorld, stepWorkModes } from './modes/workModes';
+import { initPuzzleWorld, stepPuzzleModes } from './modes/puzzleModes';
+import {
+  initSpecialWorld,
+  paintTerritoryRadius,
+  stepSpecialModes,
+} from './modes/specialModes';
 import { ROM_MAP } from './roms';
 import {
   ARENA_H,
@@ -28,6 +44,7 @@ import {
   MAX_PARTICLES_TOTAL,
   MAX_TRAPS_PER_PLAYER,
   MapId,
+  ModeExtraState,
   OreNodeEntity,
   ParticleEntity,
   PlayerInput,
@@ -35,6 +52,10 @@ import {
   PortalEntity,
   ROUND_DURATION_SEC,
   RomId,
+  RunMode,
+  RunMonsterType,
+  RunStageId,
+  ShooterAimMode,
   SoundEvent,
   TILE_SIZE,
   TileType,
@@ -56,15 +77,22 @@ export interface EngineOptions {
   roundsWon?: [number, number];
   roundsToWin?: number;
   matchTimeLeft?: number;
+  roundDurationOverride?: number;
+  gameSpeed?: number;
   p1Name?: string;
   p2Name?: string;
   p1Cpu?: boolean;
   p2Cpu?: boolean;
   seed?: number;
   overrideMaxHp?: number;
+  runStageId?: RunStageId;
+  runMonsterType?: RunMonsterType;
+  runMode?: RunMode;
+  runMonsterAiEnabled?: boolean;
+  shooterAimMode?: ShooterAimMode;
 }
 
-export class GameEngine {
+export class GameEngine implements ModeEngineContext {
   public tick = 0;
   public gameRomId: GameRomId;
   public seed: number;
@@ -95,6 +123,10 @@ export class GameEngine {
   public obstacles: WorldObstacle[] = [];
   public mazeGrid?: number[][];
   public mazeExit?: { x: number; y: number };
+  public modeData: ModeExtraState = {};
+  public staticVersion = 1;
+  public gameSpeed = 1;
+  public shooterAimMode: ShooterAimMode = 'MOVE_DIR';
   public goalCooldown = 0;
   public serveOwner: 0 | 1 = 0;
   public particles: ParticleEntity[] = [];
@@ -114,6 +146,11 @@ export class GameEngine {
   private nextRandomTriggerTime = ROUND_DURATION_SEC - 10;
   private nextRandomItemTime = 8.0;
   private overrideMaxHp?: number;
+  private roundDurationOverride?: number;
+  private runStageId?: RunStageId;
+  private runMonsterType?: RunMonsterType;
+  private runMode?: RunMode;
+  private runMonsterAiEnabled?: boolean;
 
   constructor(opts: EngineOptions) {
     this.gameRomId = opts.gameRomId ?? 'GAME_001';
@@ -121,16 +158,23 @@ export class GameEngine {
     this.round = opts.round ?? 1;
     this.roundsToWin = opts.roundsToWin ?? gameMod.defaultRoundsToWin;
     this.roundsWon = opts.roundsWon ? ([...opts.roundsWon] as [number, number]) : [0, 0];
-    this.roundTimeLeft = gameMod.defaultDurationSec;
+    this.roundDurationOverride = opts.roundDurationOverride;
+    this.roundTimeLeft = opts.roundDurationOverride ?? gameMod.defaultDurationSec;
     this.matchTimeLeft = opts.matchTimeLeft ?? 300;
+    this.gameSpeed = Math.max(0.5, Math.min(2.0, opts.gameSpeed ?? 1));
+    this.shooterAimMode = opts.shooterAimMode ?? 'MOVE_DIR';
     this.mapId = opts.mapId;
     this.slot1 = opts.slot1;
     this.slot2 = opts.slot2;
     this.overrideMaxHp = opts.overrideMaxHp;
+    this.runStageId = opts.runStageId;
+    this.runMonsterType = opts.runMonsterType;
+    this.runMode = opts.runMode;
+    this.runMonsterAiEnabled = opts.runMonsterAiEnabled;
     this.seed = (opts.seed ?? 133742) >>> 0 || 1;
     this.rngState = this.seed;
     this.rules = fuseRoms(this.slot1, this.slot2, [], this.gameRomId);
-    if (this.overrideMaxHp !== undefined && this.gameRomId === 'GAME_001') {
+    if (this.overrideMaxHp !== undefined) {
       this.rules.maxHp = this.overrideMaxHp;
     }
 
@@ -140,6 +184,57 @@ export class GameEngine {
     ];
 
     this.initGenreWorld();
+  }
+
+  public allocId(): number {
+    return this.nextEntityId++;
+  }
+
+  public endRoundWithWinner(winner: 0 | 1 | 'DRAW', reason: string): void {
+    if (this.roundWinner !== null) return;
+    this.roundWinner = winner;
+    this.roundEndReason = reason;
+    if (winner === 0 || winner === 1) {
+      this.roundsWon[winner]++;
+    }
+  }
+
+  public applyGenreStun(
+    attackerId: 0 | 1,
+    targetId: 0 | 1,
+    duration: number,
+    pushX = 0,
+    pushY = 0
+  ): void {
+    const target = this.players[targetId];
+    if (!target.alive || target.escaped || target.invulnTimer > 0) return;
+    if (target.stunImmunity <= 0) {
+      target.stunTimer = Math.max(target.stunTimer, duration);
+    }
+    target.vx += pushX;
+    target.vy += pushY;
+    target.invulnTimer = 0.45;
+    target.hitFlashTimer = 0.22;
+    this.events.push({ type: 'hit' });
+
+    if (this.rules.swapOnHit && attackerId !== targetId) {
+      const attacker = this.players[attackerId];
+      if (attacker.swapCooldown <= 0 && target.swapCooldown <= 0 && attacker.alive && !attacker.escaped) {
+        const ax = attacker.x;
+        const ay = attacker.y;
+        attacker.x = target.x;
+        attacker.y = target.y;
+        target.x = ax;
+        target.y = ay;
+        attacker.swapCooldown = 0.65;
+        target.swapCooldown = 0.65;
+        this.events.push({ type: 'swap' });
+      }
+    }
+  }
+
+  private getGameNum(): number {
+    return GAME_ROM_MAP[this.gameRomId]?.num ?? 1;
   }
 
   public rand(): number {
@@ -212,10 +307,20 @@ export class GameEngine {
       timeStamina: 3.0,
       timeActive: false,
       crouching: false,
+      alive: true,
+      escaped: false,
+      stamina: 100,
+      carryKind: '',
+      carryData: 0,
+      cursorX: 0,
+      cursorY: 0,
       prevA: false,
       prevB: false,
       prevSelect: false,
       prevUp: false,
+      prevDown: false,
+      prevLeft: false,
+      prevRight: false,
       history: [],
     };
   }
@@ -235,8 +340,37 @@ export class GameEngine {
     this.obstacles = [];
     this.mazeGrid = undefined;
     this.mazeExit = undefined;
+    this.modeData = {
+      runStageId: this.runStageId ?? 'LABORATORY',
+      runMonsterType: this.runMonsterType ?? 'CHASER',
+      runMode: this.runMode ?? 'NORMAL',
+      runMonsterAiEnabled: this.runMonsterAiEnabled ?? true,
+    };
     this.brokenTiles.clear();
     this.goalCooldown = 0;
+    this.staticVersion++;
+
+    const num = this.getGameNum();
+    if (num === 50) {
+      initRunWorld(this);
+      return;
+    }
+    if (num >= 11 && num <= 18) {
+      initSportsWorld(this);
+      return;
+    }
+    if (num >= 19 && num <= 28) {
+      initWorkWorld(this);
+      return;
+    }
+    if (num >= 29 && num <= 36) {
+      initPuzzleWorld(this);
+      return;
+    }
+    if (num >= 37 && num <= 49) {
+      initSpecialWorld(this);
+      return;
+    }
 
     const p0 = this.players[0];
     const p1 = this.players[1];
@@ -549,13 +683,13 @@ export class GameEngine {
     if (newSlot2) this.slot2 = newSlot2;
     this.randomAddedIds = [];
     this.rules = fuseRoms(this.slot1, this.slot2, [], this.gameRomId);
-    if (this.overrideMaxHp !== undefined && this.gameRomId === 'GAME_001') {
+    if (this.overrideMaxHp !== undefined) {
       this.rules.maxHp = this.overrideMaxHp;
     }
 
     const gameMod = GAME_ROM_MAP[this.gameRomId] ?? GAME_ROM_MAP.GAME_001;
     this.tick = 0;
-    this.roundTimeLeft = gameMod.defaultDurationSec;
+    this.roundTimeLeft = this.roundDurationOverride ?? gameMod.defaultDurationSec;
     this.nextRandomTriggerTime = this.roundTimeLeft - 10;
     this.nextRandomItemTime = 8.0;
     this.particles = [];
@@ -575,7 +709,8 @@ export class GameEngine {
     this.initGenreWorld();
   }
 
-  public step(inputs: [PlayerInput, PlayerInput], dt: number = FIXED_DT): void {
+  public step(inputs: [PlayerInput, PlayerInput], rawDt: number = FIXED_DT): void {
+    const dt = rawDt * this.gameSpeed;
     this.events = [];
     this.screenShake = Math.max(0, this.screenShake - dt * 12);
     this.screenFlash = Math.max(0, this.screenFlash - dt * 4);
@@ -606,6 +741,7 @@ export class GameEngine {
       if (this.nextRandomItemTime <= 0) {
         this.nextRandomItemTime = 8.0;
         for (const p of this.players) {
+          if (!p.alive || p.escaped) continue;
           const roll = this.rand();
           if (roll < 0.35) {
             p.boostTimer = 2.0;
@@ -645,35 +781,64 @@ export class GameEngine {
       }
     }
 
-    // Update players per genre
-    for (let i = 0; i < 2; i++) {
-      const p = this.players[i];
-      const inp = inputs[i];
-      this.updatePlayerCommonTimers(p, inp, dt);
-      if (p.stunTimer <= 0) {
-        this.updatePlayerMovementByGenre(p, inp, dt);
-      } else {
-        p.vx *= 0.85;
-        p.vy *= 0.85;
-      }
-      this.updatePlayerRuleInputs(p, inp, dt);
-    }
+    const num = this.getGameNum();
 
-    // Genre world simulation (balls, fish, farm plots, etc.)
-    this.updateGenreWorld(dt);
+    if (num <= 10) {
+      // Legacy GAME_001..GAME_010
+      for (let i = 0; i < 2; i++) {
+        const p = this.players[i];
+        const inp = inputs[i];
+        this.updatePlayerCommonTimers(p, inp, dt);
+        if (p.stunTimer <= 0) {
+          this.updatePlayerMovementByGenre(p, inp, dt);
+        } else {
+          p.vx *= 0.85;
+          p.vy *= 0.85;
+        }
+        this.updatePlayerRuleInputs(p, inp, dt, false);
+      }
+      this.updateGenreWorld(dt);
+    } else {
+      // v2.1 GAME_011..GAME_050
+      for (let i = 0; i < 2; i++) {
+        this.updatePlayerCommonTimers(this.players[i], inputs[i], dt);
+      }
+      if (num === 50) {
+        stepRunMode(this, inputs, dt);
+      } else if (num >= 11 && num <= 18) {
+        stepSportsModes(this, inputs, dt);
+      } else if (num >= 19 && num <= 28) {
+        stepWorkModes(this, inputs, dt);
+      } else if (num >= 29 && num <= 36) {
+        stepPuzzleModes(this, inputs, dt);
+      } else if (num >= 37 && num <= 49) {
+        stepSpecialModes(this, inputs, dt);
+      }
+      for (let i = 0; i < 2; i++) {
+        const p = this.players[i];
+        const inp = inputs[i];
+        this.updatePlayerRuleInputs(p, inp, dt, true);
+      }
+    }
 
     // Common object systems
     this.updateTraps(dt);
     this.updateClones(dt);
     this.updateBullets(dt);
     this.updateBombs(dt);
-    if (this.rules.enableMoneyCoins) {
+    if (this.rules.enableMoneyCoins && num !== 50) {
       this.updateCoins(dt);
     }
     this.updateParticles(dt);
 
-    // Check victory conditions (Step 9)
-    this.evaluateRoundEnd();
+    if (num <= 10) {
+      this.evaluateRoundEnd();
+    } else if (this.roundWinner === null && (this.roundTimeLeft <= 0 || this.matchTimeLeft <= 0)) {
+      const p0 = this.players[0];
+      const p1 = this.players[1];
+      const w: 0 | 1 | 'DRAW' = p0.points > p1.points ? 0 : p1.points > p0.points ? 1 : 'DRAW';
+      this.endRoundWithWinner(w, w === 'DRAW' ? 'TIME UP DRAW' : 'TIME UP SCORE');
+    }
   }
 
   private triggerRandomRomAddition(): void {
@@ -1053,7 +1218,12 @@ export class GameEngine {
     p.progress = (p.lap - 1) * 400 + p.checkpoint * 100;
   }
 
-  private updatePlayerRuleInputs(p: PlayerState, inp: PlayerInput, dt: number): void {
+  private updatePlayerRuleInputs(
+    p: PlayerState,
+    inp: PlayerInput,
+    dt: number,
+    handledPrimaryBInMode = false
+  ): void {
     // TIME slow check
     if (this.rules.timeSlowWhileStill) {
       const isStill = Math.abs(p.vx) < 8 && Math.abs(p.vy) < 8;
@@ -1075,13 +1245,14 @@ export class GameEngine {
     }
 
     let triggeredAction: ActionId | null = null;
+    const isAliveActive = p.alive && !p.escaped;
 
-    // A button = selected RULE action (or TACKLE if none)
-    if (inp.a && !p.prevA && p.actionCooldown <= 0 && p.stunTimer <= 0) {
+    // A button = selected RULE action (for BOARD/turn-based, A acts as RULE trigger when not blocked, or RULE actions convert to board effects)
+    if (isAliveActive && inp.a && !p.prevA && p.actionCooldown <= 0 && p.stunTimer <= 0) {
       const action = this.rules.actions[p.selectedActionIndex] ?? 'TACKLE';
       if (this.executeRuleAction(p, action, inp, false)) {
         triggeredAction = action;
-        if (this.rules.taxEnabled && p.points > 0 && (this.gameRomId === 'GAME_005' || this.gameRomId === 'GAME_008')) {
+        if (this.rules.taxEnabled && p.points > 0) {
           p.points = Math.max(0, p.points - 1);
         } else if (this.rules.taxEnabled) {
           p.actionCooldown += 0.25;
@@ -1089,8 +1260,8 @@ export class GameEngine {
       }
     }
 
-    // B button = Genre Primary Action (or TACKLE/EVADE in BATTLE)
-    if (inp.b && !p.prevB && p.bCooldown <= 0 && p.stunTimer <= 0) {
+    // B button = Genre Primary Action (handled internally for GAME_011..GAME_050)
+    if (!handledPrimaryBInMode && isAliveActive && inp.b && !p.prevB && p.bCooldown <= 0 && p.stunTimer <= 0) {
       this.executeGenrePrimaryB(p);
     }
 
@@ -1118,6 +1289,9 @@ export class GameEngine {
     p.prevB = inp.b;
     p.prevSelect = inp.select;
     p.prevUp = inp.up;
+    p.prevDown = inp.down;
+    p.prevLeft = inp.left;
+    p.prevRight = inp.right;
   }
 
   private executeGenrePrimaryB(p: PlayerState): void {
@@ -1300,22 +1474,61 @@ export class GameEngine {
         p.ammo--;
         p.actionCooldown = 0.28;
         p.lightFlashTimer = 0.25;
+        const pxCenter = p.x + p.w / 2;
+        const pyCenter = p.y + p.h / 2;
         let bvx = p.facing * 155;
         let bvy = 0;
-        if (this.gameRomId === 'GAME_002' || this.gameRomId === 'GAME_003' || this.gameRomId === 'GAME_004' || this.gameRomId === 'GAME_005' || this.gameRomId === 'GAME_009' || this.gameRomId === 'GAME_010') {
-          if (this.gameRomId === 'GAME_003') {
-            bvx = Math.cos(p.angle) * 155;
-            bvy = Math.sin(p.angle) * 155;
-          } else if (this.gameRomId === 'GAME_002') {
-            bvx = p.facing * 90;
-            bvy = 135;
-          } else if (p.facingY !== 0 && !inp.left && !inp.right) {
+
+        if (inp.aimX !== undefined && inp.aimY !== undefined) {
+          const adx = inp.aimX - pxCenter;
+          const ady = inp.aimY - pyCenter;
+          const alen = Math.hypot(adx, ady) || 1;
+          bvx = (adx / alen) * 160;
+          bvy = (ady / alen) * 160;
+        } else if (this.shooterAimMode === 'AUTO_AIM' || (this.gameRomId === 'GAME_050' && !inp.left && !inp.right && !inp.up && !inp.down)) {
+          // Auto-aim nearest RUN monster, active BUTTON target, or opponent
+          let tx = this.players[p.id === 0 ? 1 : 0].x + 4;
+          let ty = this.players[p.id === 0 ? 1 : 0].y + 4;
+          if (this.gameRomId === 'GAME_050' && this.modeData.monsters?.length) {
+            const liveM = this.modeData.monsters.find((m) => m.state !== 'DEAD');
+            if (liveM) {
+              tx = liveM.x + 4;
+              ty = liveM.y + 4;
+            }
+          } else if (this.gameRomId === 'GAME_037' && this.modeData.items?.length) {
+            const btn = this.modeData.items.find((it) => it.kind === 'BTN');
+            if (btn) {
+              tx = btn.x;
+              ty = btn.y;
+            }
+          }
+          const adx = tx - pxCenter;
+          const ady = ty - pyCenter;
+          const alen = Math.hypot(adx, ady) || 1;
+          bvx = (adx / alen) * 160;
+          bvy = (ady / alen) * 160;
+        } else if (this.gameRomId === 'GAME_003' || this.gameRomId === 'GAME_012') {
+          bvx = Math.cos(p.angle) * 155;
+          bvy = Math.sin(p.angle) * 155;
+        } else if (this.gameRomId === 'GAME_002' || this.gameRomId === 'GAME_017') {
+          bvx = p.facing * 90;
+          bvy = 135;
+        } else if (this.getGameNum() !== 1 && this.getGameNum() !== 7) {
+          // Top-down directional shooting across genres
+          const dx = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+          const dy = (inp.down ? 1 : 0) - (inp.up ? 1 : 0);
+          if (dx !== 0 || dy !== 0) {
+            const len = Math.hypot(dx, dy);
+            bvx = (dx / len) * 155;
+            bvy = (dy / len) * 155;
+          } else if (p.facingY !== 0) {
             bvx = 0;
             bvy = p.facingY * 155;
           }
         }
-        const bx = p.x + p.w / 2 + Math.sign(bvx) * 6;
-        const by = p.y + p.h / 2 + Math.sign(bvy) * 6;
+
+        const bx = pxCenter + Math.sign(bvx) * 5;
+        const by = pyCenter + Math.sign(bvy) * 5;
         this.bullets.push({
           id: this.nextEntityId++,
           ownerId: p.id,
@@ -1328,6 +1541,7 @@ export class GameEngine {
           life: 2.4,
           portalCooldown: 0,
         });
+        emitRunNoise(this, pxCenter, pyCenter, 48, p.id);
         this.events.push({ type: 'shoot' });
         return true;
       }
@@ -1484,6 +1698,28 @@ export class GameEngine {
             bul.ownerId = p.id;
           }
         }
+        if (this.gameRomId === 'GAME_050') {
+          for (const m of this.modeData.monsters ?? []) {
+            if (m.state === 'DEAD') continue;
+            const mdx = m.x + 4 - cx;
+            const mdy = m.y + 4 - cy;
+            const md = Math.hypot(mdx, mdy);
+            if (md < 38 && md > 0.1) {
+              damageRunMonster(this, m, 2, p.id, (mdx / md) * 120, (mdy / md) * 120, 0.7);
+            }
+          }
+        }
+        if (this.gameRomId === 'GAME_043') {
+          for (const npc of this.modeData.npcs ?? []) {
+            const dx = npc.x - cx;
+            const dy = npc.y - cy;
+            const d = Math.hypot(dx, dy);
+            if (d < 48 && d > 0.1) {
+              npc.vx = (dx / d) * 85;
+              npc.vy = (dy / d) * 85;
+            }
+          }
+        }
         this.events.push({ type: 'deflect' });
         this.spawnParticles(cx, cy, 8, 2);
         return true;
@@ -1496,7 +1732,7 @@ export class GameEngine {
             enemy.ammo--;
             p.ammo = Math.min(p.maxAmmo || 3, p.ammo + 1);
           }
-          if (enemy.points > 0 && (this.gameRomId === 'GAME_004' || this.gameRomId === 'GAME_005' || this.gameRomId === 'GAME_008')) {
+          if (enemy.points > 0) {
             const amt = Math.min(2, enemy.points);
             enemy.points -= amt;
             p.points += amt;
@@ -1534,6 +1770,29 @@ export class GameEngine {
         p.actionCooldown = 1.8;
         const cx = p.x + p.w / 2;
         const cy = p.y + p.h / 2;
+        if (this.gameRomId === 'GAME_050' && this.modeData.monsters?.length) {
+          const nearM = this.modeData.monsters.find(
+            (m) => m.state !== 'DEAD' && !m.isClone && Math.hypot(m.x - cx, m.y - cy) < 54
+          );
+          if (nearM && tryCloneRunMonster(this, nearM)) {
+            return true;
+          }
+        }
+        if (this.gameRomId === 'GAME_024' && this.modeData.items && this.modeData.items.length < 10) {
+          const prod = this.modeData.items.find(
+            (it) => it.kind === 'PRODUCT' && it.state === 0 && Math.hypot(it.x - cx, it.y - cy) < 36
+          );
+          if (prod) {
+            this.modeData.items.push({
+              ...prod,
+              id: this.allocId(),
+              x: prod.x - 10,
+              state: 1, // Mark copiedGen = 1 to prevent infinite loops
+            });
+            this.events.push({ type: 'clone' });
+            return true;
+          }
+        }
         // Copy nearby ball (max 2 copies), ripe crop, or projectile (max generation 1)
         const copyBalls = this.balls.filter((b) => b.isCopy).length;
         if (this.balls.length > 0 && copyBalls < MAX_COPIES_PER_PLAYER) {
@@ -2038,7 +2297,7 @@ export class GameEngine {
 
   public getTileAt(row: number, col: number): TileType {
     if (this.gameRomId !== 'GAME_001') {
-      if (this.gameRomId === 'GAME_010' && this.mazeGrid) {
+      if ((this.gameRomId === 'GAME_010' || this.gameRomId === 'GAME_050') && this.mazeGrid) {
         const c = this.mazeGrid[row]?.[col];
         if (c === 1) return 1;
         if (c === 2) return 2;
@@ -2070,10 +2329,15 @@ export class GameEngine {
       if (this.gameRomId === 'GAME_002' || this.gameRomId === 'GAME_007') {
         return x < 8 || x + w > ARENA_W - 8;
       }
-      if (this.gameRomId === 'GAME_010') {
+      if (this.gameRomId === 'GAME_010' || this.gameRomId === 'GAME_050') {
         return this.collidesTopDownBlocked(x, y, w, h);
       }
-      return x < 6 || x + w > ARENA_W - 6 || y < 6 || y + h > ARENA_H - 6;
+      for (const blk of this.blocks) {
+        const bx = blk.x ?? blk.col * TILE_SIZE;
+        const by = blk.y ?? blk.row * TILE_SIZE;
+        if (this.rectsOverlap(x, y, w, h, bx, by, TILE_SIZE, TILE_SIZE)) return true;
+      }
+      return x < 4 || x + w > ARENA_W - 4 || y < 4 || y + h > ARENA_H - 4;
     }
 
     const startCol = Math.floor(x / TILE_SIZE);
@@ -2107,10 +2371,11 @@ export class GameEngine {
       return true;
     }
 
-    // MAZE breakable walls (cell === 2)
-    if (this.gameRomId === 'GAME_010' && this.mazeGrid) {
+    // MAZE / RUN breakable walls (cell === 2)
+    if ((this.gameRomId === 'GAME_010' || this.gameRomId === 'GAME_050') && this.mazeGrid) {
       if (row > 0 && row < GRID_ROWS - 1 && col > 0 && col < GRID_COLS - 1 && this.mazeGrid[row]?.[col] === 2) {
         this.mazeGrid[row][col] = 0;
+        this.staticVersion++;
         this.events.push({ type: 'break' });
         this.spawnParticles(col * TILE_SIZE + 4, row * TILE_SIZE + 4, 5, 3);
         return true;
@@ -2170,12 +2435,21 @@ export class GameEngine {
       }
     }
 
-    // TENNIS / SOCCER ball smash
+    // TENNIS / SOCCER / GOLF / BOWLING ball smash
     for (const ball of this.balls) {
       if (this.rectsOverlap(sx, sy, sw, sh, ball.x - 3, ball.y - 3, 6, 6)) {
         ball.vx = facing * 135;
         ball.lastTouch = attackerId;
         this.events.push({ type: 'deflect' });
+      }
+    }
+
+    // RUN monsters slash
+    if (this.gameRomId === 'GAME_050') {
+      for (const m of this.modeData.monsters ?? []) {
+        if (m.state !== 'DEAD' && this.rectsOverlap(sx, sy, sw, sh, m.x, m.y, 9, 9)) {
+          damageRunMonster(this, m, 3, attackerId, facing * 90, 0, 0.45);
+        }
       }
     }
 
@@ -2188,6 +2462,13 @@ export class GameEngine {
   private checkTackleHits(p: PlayerState): void {
     if (this.rules.breakBlocks) {
       this.tryDestroyTileAtPoint(p.x + (p.facing === 1 ? p.w + 1 : -1), p.y + p.h / 2);
+    }
+    if (this.gameRomId === 'GAME_050') {
+      for (const m of this.modeData.monsters ?? []) {
+        if (m.state !== 'DEAD' && this.rectsOverlap(p.x, p.y, p.w, p.h, m.x, m.y, 9, 9)) {
+          damageRunMonster(this, m, 2, p.id, p.facing * 80, 0, 0.35);
+        }
+      }
     }
     const target = this.players[p.id === 0 ? 1 : 0];
     if (this.rectsOverlap(p.x, p.y, p.w, p.h, target.x, target.y, target.w, target.h)) {
@@ -2325,7 +2606,73 @@ export class GameEngine {
         }
       }
 
-      // TENNIS / SOCCER: bullets alter ball velocity!
+      // TERRITORY paint on bullet travel
+      if (this.gameRomId === 'GAME_045') {
+        paintTerritoryRadius(this, b.x, b.y, b.ownerId, 0);
+      }
+
+      // BUTTON SNIPER (GAME_037): shoot active buttons!
+      if (this.gameRomId === 'GAME_037' && this.modeData.items) {
+        let hitBtn = false;
+        for (const it of this.modeData.items) {
+          if (it.kind === 'BTN' && Math.hypot(it.x - b.x, it.y - b.y) < 10) {
+            this.players[b.ownerId].points += it.value * this.rules.valueMultiplier;
+            this.events.push({ type: 'score' });
+            it.x = 20 + Math.floor(this.rand() * 120);
+            it.y = 20 + Math.floor(this.rand() * 76);
+            this.bullets.splice(i, 1);
+            hitBtn = true;
+            break;
+          }
+        }
+        if (hitBtn) continue;
+      }
+
+      // RUN MONSTER hit check (GAME_050)
+      if (this.gameRomId === 'GAME_050' && this.modeData.monsters?.length) {
+        let hitM = false;
+        for (const m of this.modeData.monsters) {
+          if (m.state !== 'DEAD' && this.rectsOverlap(b.x, b.y, 4, 4, m.x, m.y, 9, 9)) {
+            damageRunMonster(
+              this,
+              m,
+              b.isFreeze ? 1 : 3,
+              b.ownerId,
+              Math.sign(b.vx) * 65,
+              Math.sign(b.vy) * 65,
+              b.isFreeze ? 1.8 : 0.35
+            );
+            this.bullets.splice(i, 1);
+            hitM = true;
+            break;
+          }
+        }
+        if (hitM) continue;
+      }
+
+      // TOWER collapse check (GAME_049)
+      if (this.gameRomId === 'GAME_049' && this.modeData.towerBlocks?.length) {
+        const oppId: 0 | 1 = b.ownerId === 0 ? 1 : 0;
+        let topIdx = -1;
+        for (let ti = this.modeData.towerBlocks.length - 1; ti >= 0; ti--) {
+          if (this.modeData.towerBlocks[ti].ownerId === oppId) {
+            topIdx = ti;
+            break;
+          }
+        }
+        if (topIdx >= 0) {
+          const tb = this.modeData.towerBlocks[topIdx];
+          if (this.rectsOverlap(b.x, b.y, 3, 3, tb.x, tb.y, tb.w, tb.h)) {
+            this.modeData.towerBlocks.splice(topIdx, 1);
+            this.events.push({ type: 'break' });
+            this.spawnParticles(b.x, b.y, 5, 3);
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
+      }
+
+      // TENNIS / SOCCER / GOLF / BOWLING: bullets alter ball velocity!
       for (const ball of this.balls) {
         if (Math.hypot(ball.x - b.x, ball.y - b.y) < 7) {
           ball.vx += b.vx * 0.65;
@@ -2409,6 +2756,7 @@ export class GameEngine {
     this.events.push({ type: 'explode' });
     this.screenShake = Math.max(this.screenShake, 2.5);
     this.spawnParticles(cx, cy, 10, 3);
+    emitRunNoise(this, cx, cy, 72, b.ownerId);
 
     for (const p of this.players) {
       if (Math.hypot(p.x + p.w / 2 - cx, p.y + p.h / 2 - cy) <= 23) {
@@ -2416,7 +2764,66 @@ export class GameEngine {
       }
     }
 
-    // Blast balls (SOCCER / TENNIS)
+    // EXPLOSION SLEEP wake check (blocked by BUILD blocks)
+    if (this.gameRomId === 'GAME_038') {
+      for (const p of this.players) {
+        const dist = Math.hypot(p.x + 4 - cx, p.y + 4 - cy);
+        if (dist <= 36) {
+          const shielded = this.blocks.some(
+            (blk) => Math.hypot((blk.x ?? blk.col * TILE_SIZE) - p.x, (blk.y ?? blk.row * TILE_SIZE) - p.y) < 16
+          );
+          if (!shielded) {
+            p.carryData = Math.max(0, (p.carryData ?? 0) - 25);
+            p.stunTimer = 0.8;
+            this.events.push({ type: 'hit' });
+          }
+        }
+      }
+    }
+
+    // TERRITORY paint blast
+    if (this.gameRomId === 'GAME_045') {
+      paintTerritoryRadius(this, cx, cy, b.ownerId, 1);
+    }
+
+    // RUN MONSTER blast
+    if (this.gameRomId === 'GAME_050' && this.modeData.monsters?.length) {
+      for (const m of this.modeData.monsters) {
+        if (m.state === 'DEAD') continue;
+        const d = Math.hypot(m.x + 4 - cx, m.y + 4 - cy);
+        if (d <= 28) {
+          const len = d || 1;
+          damageRunMonster(this, m, 6, b.ownerId, ((m.x - cx) / len) * 110, ((m.y - cy) / len) * 110, 0.85);
+        }
+      }
+    }
+
+    // DESTRUCTION TOWER blast
+    if (this.gameRomId === 'GAME_049' && this.modeData.towerBlocks?.length) {
+      const oppId: 0 | 1 = b.ownerId === 0 ? 1 : 0;
+      for (let k = this.modeData.towerBlocks.length - 1; k >= 0; k--) {
+        const tb = this.modeData.towerBlocks[k];
+        if (tb.ownerId === oppId && Math.hypot(tb.x + tb.w / 2 - cx, tb.y + tb.h / 2 - cy) < 34) {
+          this.modeData.towerBlocks.splice(k, 1);
+          break;
+        }
+      }
+    }
+
+    // CAT scatter blast
+    if (this.gameRomId === 'GAME_043') {
+      for (const npc of this.modeData.npcs ?? []) {
+        const dx = npc.x - cx;
+        const dy = npc.y - cy;
+        const d = Math.hypot(dx, dy);
+        if (d < 44 && d > 0.1) {
+          npc.vx = (dx / d) * 90;
+          npc.vy = (dy / d) * 90;
+        }
+      }
+    }
+
+    // Blast balls (SOCCER / TENNIS / GOLF / BOWLING)
     for (const ball of this.balls) {
       const dx = ball.x - cx;
       const dy = ball.y - cy;
@@ -2541,7 +2948,7 @@ export class GameEngine {
     const target = this.players[targetId];
     if (target.invulnTimer > 0) return;
 
-    // Step 8: Genre-specific damage/disruption conversion!
+    // Genre-specific damage/disruption conversion for non-BATTLE games
     if (this.gameRomId !== 'GAME_001') {
       target.invulnTimer = 0.55;
       target.hitFlashTimer = 0.22;
@@ -2553,22 +2960,18 @@ export class GameEngine {
       const pushDir = target.x >= attacker.x ? 1 : -1;
 
       if (this.gameRomId === 'GAME_002') {
-        // SKI: tumble & slow
         if (target.stunImmunity <= 0) target.stunTimer = source === 'FREEZE' ? 1.1 : 0.75;
         target.vy = 10;
       } else if (this.gameRomId === 'GAME_003') {
-        // RACE: spinout & slow
         if (target.stunImmunity <= 0) target.stunTimer = source === 'FREEZE' ? 1.0 : 0.7;
         target.speed *= 0.2;
         target.angle += 1.6;
       } else if (this.gameRomId === 'GAME_004') {
-        // FISHING: interrupt fishing & drop 1 point if not zero
         target.isFishing = false;
         target.fishingTimer = 0;
         target.biteTimer = 0;
         if (target.points > 0) target.points = Math.max(0, target.points - 1);
       } else if (this.gameRomId === 'GAME_005' || this.gameRomId === 'GAME_008') {
-        // FARM / MINING: interrupt work & drop 1 unbanked ore/crop
         if (target.stunImmunity <= 0) target.stunTimer = source === 'FREEZE' ? 1.0 : 0.7;
         target.vx = pushDir * 70;
         if (target.carryingOreCount > 0) {
@@ -2576,19 +2979,36 @@ export class GameEngine {
           target.carryingOreValue = Math.max(0, target.carryingOreValue - 2);
         }
       } else if (this.gameRomId === 'GAME_007') {
-        // CLIMB: knockback off platforms
         target.vx = pushDir * 95;
         target.vy = -50;
+      } else if (this.gameRomId === 'GAME_038') {
+        // SLEEP: explosion/gunshot/tackle wakes rival sleeper!
+        target.carryData = Math.max(0, (target.carryData ?? 0) - 20);
+        if (target.stunImmunity <= 0) target.stunTimer = 0.75;
+      } else if (this.gameRomId === 'GAME_050') {
+        // RUN BETRAYAL: stun rival survivor or heal on HEAL!
+        if (this.rules.reverseDamageAndHeal && source !== 'TACKLE') {
+          target.hp = Math.min(target.maxHp, target.hp + 1);
+          this.events.push({ type: 'heal' });
+        } else {
+          if (target.stunImmunity <= 0) target.stunTimer = source === 'FREEZE' ? 1.25 : 0.85;
+          target.vx = pushDir * 60;
+        }
+      } else if (this.getGameNum() >= 29 && this.getGameNum() <= 36) {
+        // PUZZLE / BOARD games: disrupt opponent cursor/time slightly
+        if (this.modeData.turnState && this.modeData.turnState.currentTurn === targetId) {
+          this.modeData.turnState.turnTimer = Math.max(1.5, this.modeData.turnState.turnTimer - 2.0);
+        } else if (target.stunImmunity <= 0) {
+          target.stunTimer = 0.6;
+        }
       } else {
-        // TENNIS / SOCCER / MAZE: stun & knockback
         if (target.stunImmunity <= 0) target.stunTimer = source === 'FREEZE' ? 1.0 : 0.65;
         target.vx = pushDir * 75;
       }
 
       this.events.push({ type: source === 'FREEZE' ? 'freeze' : 'hit' });
 
-      // SWAP across genres (with progress/lap/altitude recalculation!)
-      if (this.rules.swapOnHit && attackerId !== targetId && attacker.swapCooldown <= 0 && target.swapCooldown <= 0) {
+      if (this.rules.swapOnHit && attackerId !== targetId && attacker.swapCooldown <= 0 && target.swapCooldown <= 0 && this.getGameNum() !== 50) {
         const ax = attacker.x;
         const ay = attacker.y;
         const aLap = attacker.lap;
@@ -2726,7 +3146,7 @@ export class GameEngine {
     }
   }
 
-  private spawnParticles(x: number, y: number, count: number, tone: 1 | 2 | 3): void {
+  public spawnParticles(x: number, y: number, count: number, tone: 1 | 2 | 3): void {
     for (let i = 0; i < count; i++) {
       if (this.particles.length >= MAX_PARTICLES_TOTAL) this.particles.shift();
       const angle = this.rand() * Math.PI * 2;
@@ -2924,6 +3344,7 @@ export class GameEngine {
       roundTimeLeft: Number(this.roundTimeLeft.toFixed(2)),
       matchTimeLeft: Number(this.matchTimeLeft.toFixed(2)),
       mapId: this.mapId,
+      staticVersion: this.staticVersion,
       rules: this.rules,
       players: [
         { ...this.players[0], history: [] },
@@ -2943,6 +3364,7 @@ export class GameEngine {
       obstacles: this.obstacles.map((o) => ({ ...o })),
       mazeGrid: this.mazeGrid,
       mazeExit: this.mazeExit,
+      modeData: this.modeData,
       goalCooldown: this.goalCooldown,
       serveOwner: this.serveOwner,
       particles: this.particles.map((p) => ({ ...p })),

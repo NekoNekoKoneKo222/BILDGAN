@@ -32,6 +32,7 @@ interface HandheldConsoleProps {
   padState: VirtualPadState;
   onPadChange: (next: VirtualPadState) => void;
   consoleContainerRef: React.RefObject<HTMLDivElement | null>;
+  onCanvasAim?: (x: number, y: number) => void;
 }
 
 export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
@@ -51,6 +52,7 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
   padState,
   onPadChange,
   consoleContainerRef,
+  onCanvasAim,
 }) => {
   const theme = SHELL_THEMES[settings.shellColor] ?? SHELL_THEMES.CLASSIC_GRAY;
   const padRef = useRef<VirtualPadState>(padState);
@@ -86,6 +88,20 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
     window.addEventListener('blur', clearAllTouch);
     return () => window.removeEventListener('blur', clearAllTouch);
   }, [clearAllTouch]);
+
+  const handleCanvasPointer = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!onCanvasAim) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sx = ((e.clientX - rect.left) / rect.width) * SCREEN_W;
+      const sy = ((e.clientY - rect.top) / rect.height) * SCREEN_H;
+      const ax = Math.max(0, Math.min(SCREEN_W, sx));
+      const ay = Math.max(0, Math.min(120, sy - 16));
+      onCanvasAim(Math.round(ax), Math.round(ay));
+    },
+    [onCanvasAim]
+  );
 
   const computeDpadFromPointer = (clientX: number, clientY: number) => {
     const el = dpadElementRef.current;
@@ -227,8 +243,8 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
       >
         {/* Top Recessed Line */}
         <div className="mb-3 flex items-center justify-between border-b-2 border-black/15 pb-1.5 text-[10px] font-display font-bold tracking-widest" style={{ color: theme.textMuted }}>
-          <span>DMG-MIX GENRE FUSION</span>
-          <span>3-SLOT LINK</span>
+          <span>DMG-MIX COLLECTION</span>
+          <span>50 GAMES x 30 RULES</span>
         </div>
 
         {/* Screen Bezel */}
@@ -273,6 +289,8 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
               ref={canvasRef}
               width={SCREEN_W}
               height={SCREEN_H}
+              onPointerDown={handleCanvasPointer}
+              onPointerMove={handleCanvasPointer}
               className="pixelated-canvas block w-full h-auto aspect-[160/144]"
             />
           </div>
@@ -281,7 +299,7 @@ export const HandheldConsole: React.FC<HandheldConsoleProps> = ({
         {/* Brand Mark Below Screen */}
         <div className="mt-2.5 flex items-baseline justify-between px-1">
           <div className="font-display text-lg font-bold italic tracking-wider" style={{ color: theme.textMuted }}>
-            ROM MIX v2.0
+            ROM MIX v2.1
           </div>
           <div className="text-[10px] font-mono-num tracking-wider" style={{ color: theme.textMuted }}>
             160x144 MONO

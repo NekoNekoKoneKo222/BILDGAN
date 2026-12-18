@@ -17,9 +17,13 @@ import {
   GameSettings,
   GameSnapshot,
   MapId,
+  MatchTimePreset,
   PlayerInput,
   ROM_CHANGE_DURATION_SEC,
   RomId,
+  RunMode,
+  RunMonsterType,
+  RunStageId,
   SERVER_DT,
   SERVER_TICK_MS,
 } from './game/types';
@@ -42,6 +46,7 @@ const TITLE_ITEMS = [
 
 const FAVORITES_KEY = 'rommix_v2_favorites';
 const HISTORY_KEY = 'rommix_v2_history';
+const RECENT_GAMES_KEY = 'rommix_v2_recent_games';
 
 function loadStoredRecords(key: string): FusionCombinationRecord[] {
   if (typeof window === 'undefined') return [];
@@ -64,6 +69,27 @@ function saveStoredRecords(key: string, list: FusionCombinationRecord[]): void {
   }
 }
 
+function loadRecentGames(): GameRomId[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_GAMES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed.slice(0, 50) as GameRomId[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentGames(list: GameRomId[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(RECENT_GAMES_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    // ignore
+  }
+}
+
 const EMPTY_PAD: VirtualPadState = {
   left: false,
   right: false,
@@ -81,6 +107,12 @@ export default function App() {
   const [selectedGameRom, setSelectedGameRom] = useState<GameRomId>('GAME_001');
   const [selectedMap, setSelectedMap] = useState<MapId>('CLASSIC_ARENA');
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>('NORMAL');
+  const [matchTimePreset, setMatchTimePreset] = useState<MatchTimePreset>('NORMAL');
+  const [customRoundSec, setCustomRoundSec] = useState<number>(60);
+  const [runStageId, setRunStageId] = useState<RunStageId>('LABORATORY');
+  const [runMonsterType, setRunMonsterType] = useState<RunMonsterType>('CHASER');
+  const [runMode, setRunMode] = useState<RunMode>('NORMAL');
+  const [runMonsterAiEnabled, setRunMonsterAiEnabled] = useState<boolean>(true);
   const [genreFusionOpponent, setGenreFusionOpponent] = useState<'CPU' | 'LOCAL'>('CPU');
 
   // Local/CPU/Lab ROM selection state
@@ -90,14 +122,17 @@ export default function App() {
 
   // ROM Lab state & history/favorites
   const [labHp, setLabHp] = useState<number>(3);
+  const [labGameSpeed, setLabGameSpeed] = useState<number>(1.0);
   const [labHasCpu, setLabHasCpu] = useState<boolean>(true);
   const [labShowHitboxes, setLabShowHitboxes] = useState<boolean>(false);
+  const [labShowPath, setLabShowPath] = useState<boolean>(false);
   const [favorites, setFavorites] = useState<FusionCombinationRecord[]>(() =>
     loadStoredRecords(FAVORITES_KEY)
   );
   const [history, setHistory] = useState<FusionCombinationRecord[]>(() =>
     loadStoredRecords(HISTORY_KEY)
   );
+  const [recentGames, setRecentGames] = useState<GameRomId[]>(() => loadRecentGames());
 
   // Online Link Battle state
   const [playerName, setPlayerName] = useState<string>('PLAYER');
@@ -172,12 +207,22 @@ export default function App() {
   const touchPadRef = useRef<VirtualPadState>(EMPTY_PAD);
   const prevCombinedRef = useRef<VirtualPadState>(EMPTY_PAD);
   const inputSeqRef = useRef<number>(0);
+  const aimPosRef = useRef<{ x: number; y: number; at: number } | null>(null);
 
   // Phase timers for offline modes (CPU/LOCAL/LAB)
   const offlinePhaseTimerRef = useRef<number>(0);
   const romChangeLoserRef = useRef<0 | 1 | 'BOTH' | null>(null);
 
+  const pushRecentGame = useCallback((gameRomId: GameRomId) => {
+    setRecentGames((prev) => {
+      const next = [gameRomId, ...prev.filter((g) => g !== gameRomId)].slice(0, 50);
+      saveRecentGames(next);
+      return next;
+    });
+  }, []);
+
   const pushHistory = useCallback((gameRomId: GameRomId, r1: RomId, r2: RomId) => {
+    pushRecentGame(gameRomId);
     const fused = fuseRoms(r1, r2, [], gameRomId);
     const rec: FusionCombinationRecord = {
       gameRomId,
@@ -199,7 +244,7 @@ export default function App() {
       saveStoredRecords(HISTORY_KEY, next);
       return next;
     });
-  }, []);
+  }, [pushRecentGame]);
 
   const updateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
@@ -398,6 +443,14 @@ export default function App() {
     ) => {
       const activeGameRom = gameRomOverride ?? selectedGameRomRef.current;
       const defaultRounds = GAME_ROM_MAP[activeGameRom]?.defaultRoundsToWin ?? 1;
+      const durationSec =
+        matchTimePreset === 'QUICK'
+          ? 35
+          : matchTimePreset === 'LONG'
+          ? 120
+          : matchTimePreset === 'CUSTOM'
+          ? customRoundSec
+          : undefined;
 
       if (!localEngineRef.current || round === 1) {
         localEngineRef.current = new GameEngine({
@@ -408,16 +461,25 @@ export default function App() {
           round,
           roundsWon,
           roundsToWin: defaultRounds,
+          roundDurationOverride: durationSec,
+          gameSpeed: targetMode === 'LAB' ? labGameSpeed : 1.0,
           p1Name: 'P1',
           p2Name: targetMode === 'CPU' ? `CPU-${cpuDifficulty}` : targetMode === 'LAB' ? (labHasCpu ? 'CPU-LAB' : 'DUMMY') : 'P2',
           p1Cpu: false,
           p2Cpu: targetMode === 'CPU' || (targetMode === 'LAB' && labHasCpu),
           seed: Date.now() & 0x7fffffff,
           overrideMaxHp: targetMode === 'LAB' ? labHp : undefined,
+          runStageId,
+          runMonsterType,
+          runMode,
+          runMonsterAiEnabled: targetMode === 'LAB' ? runMonsterAiEnabled : true,
+          shooterAimMode: settingsRef.current.shooterAimMode,
         });
       } else {
         localEngineRef.current.round = round;
         localEngineRef.current.roundsWon = roundsWon;
+        localEngineRef.current.gameSpeed = targetMode === 'LAB' ? labGameSpeed : 1.0;
+        localEngineRef.current.shooterAimMode = settingsRef.current.shooterAimMode;
         localEngineRef.current.resetForNextRound(slot1, slot2);
       }
 
@@ -430,6 +492,7 @@ export default function App() {
       m.slot2Locked = true;
       m.isLocalSplitMode = targetMode === 'LOCAL';
       m.showHitboxes = targetMode === 'LAB' ? labShowHitboxes : false;
+      m.showMonsterPath = targetMode === 'LAB' ? labShowPath : false;
       m.fusionProgress = 0;
       m.fusionGeneratedTitle = fused.generatedTitle;
       m.fusionVictoryText = fused.victoryDescription;
@@ -449,7 +512,22 @@ export default function App() {
         soundEngine.playFusionComplete();
       }
     },
-    [cpuDifficulty, labHasCpu, labHp, labShowHitboxes, pushHistory, selectedMap]
+    [
+      cpuDifficulty,
+      customRoundSec,
+      labGameSpeed,
+      labHasCpu,
+      labHp,
+      labShowHitboxes,
+      labShowPath,
+      matchTimePreset,
+      pushHistory,
+      runMode,
+      runMonsterAiEnabled,
+      runMonsterType,
+      runStageId,
+      selectedMap,
+    ]
   );
 
   // CRITICAL BUG FIX: honor explicitRomId OR current participant.selectedRom OR synced cursor — NEVER blindly default to ROM_001!
@@ -731,6 +809,7 @@ export default function App() {
     const onBlur = () => {
       keyDownSet.current.clear();
       touchPadRef.current = EMPTY_PAD;
+      aimPosRef.current = null;
       setPadState(EMPTY_PAD);
     };
 
@@ -888,6 +967,13 @@ export default function App() {
       while (accumulator >= stepDt) {
         accumulator -= stepDt;
         inputSeqRef.current++;
+        const aimMode = settingsRef.current.shooterAimMode;
+        const aimEntry =
+          (aimMode === 'MOUSE_AIM' || aimMode === 'TOUCH_DIR') &&
+          aimPosRef.current &&
+          now - aimPosRef.current.at < 5000
+            ? aimPosRef.current
+            : null;
         const p1Inp: PlayerInput = {
           seq: inputSeqRef.current,
           left: curPad.left,
@@ -897,6 +983,8 @@ export default function App() {
           a: curPad.a,
           b: curPad.b,
           select: curPad.select,
+          aimX: aimEntry?.x,
+          aimY: aimEntry?.y,
         };
 
         if (modeRef.current === 'LINK' && m.screen === 'BATTLE') {
@@ -1050,6 +1138,9 @@ export default function App() {
             slot2Inserted={m.slot2Locked || menuScreen === 'BATTLE' || menuScreen === 'FUSION'}
             padState={padState}
             onPadChange={handleVirtualPadChange}
+            onCanvasAim={(x, y) => {
+              aimPosRef.current = { x, y, at: performance.now() };
+            }}
           />
         </div>
 
@@ -1059,7 +1150,12 @@ export default function App() {
             mode={mode}
             screen={menuScreen}
             settings={settings}
-            onUpdateSettings={updateSettings}
+            onUpdateSettings={(next) => {
+              updateSettings(next);
+              if (localEngineRef.current) {
+                localEngineRef.current.shooterAimMode = next.shooterAimMode;
+              }
+            }}
             onBackToTitle={backToTitle}
             selectedGameRom={selectedGameRom}
             onSelectGameRom={(g) => {
@@ -1080,6 +1176,22 @@ export default function App() {
             }}
             cpuDifficulty={cpuDifficulty}
             onSelectCpuDiff={setCpuDifficulty}
+            matchTimePreset={matchTimePreset}
+            customRoundSec={customRoundSec}
+            onChangeMatchTime={(preset, customSec) => {
+              setMatchTimePreset(preset);
+              setCustomRoundSec(customSec);
+            }}
+            runStageId={runStageId}
+            runMonsterType={runMonsterType}
+            runMode={runMode}
+            runMonsterAiEnabled={runMonsterAiEnabled}
+            onChangeRunConfig={(cfg) => {
+              if (cfg.stageId) setRunStageId(cfg.stageId);
+              if (cfg.monsterType) setRunMonsterType(cfg.monsterType);
+              if (cfg.runMode) setRunMode(cfg.runMode);
+              if (cfg.aiEnabled !== undefined) setRunMonsterAiEnabled(cfg.aiEnabled);
+            }}
             onStartCpuMatch={() => {
               setMode('CPU');
               lcdMenuRef.current.slot1Locked = false;
@@ -1122,6 +1234,13 @@ export default function App() {
             onRandomFusion={triggerRandomFusion}
             labHp={labHp}
             onChangeLabHp={setLabHp}
+            labGameSpeed={labGameSpeed}
+            onChangeLabGameSpeed={(spd) => {
+              setLabGameSpeed(spd);
+              if (localEngineRef.current) {
+                localEngineRef.current.gameSpeed = spd;
+              }
+            }}
             labHasCpu={labHasCpu}
             onToggleLabCpu={() => {
               setLabHasCpu((v) => !v);
@@ -1136,6 +1255,13 @@ export default function App() {
                 return !v;
               });
             }}
+            labShowPath={labShowPath}
+            onToggleLabPath={() => {
+              setLabShowPath((v) => {
+                lcdMenuRef.current.showMonsterPath = !v;
+                return !v;
+              });
+            }}
             onResetLab={() => {
               localEngineRef.current = null;
               startOfflineFusion(p1Rom, p2Rom, 'LAB');
@@ -1147,6 +1273,7 @@ export default function App() {
             }}
             favorites={favorites}
             history={history}
+            recentGames={recentGames}
             onSaveFavorite={() => {
               const fused = fuseRoms(p1Rom, p2Rom, [], selectedGameRom);
               const rec: FusionCombinationRecord = {
@@ -1230,6 +1357,10 @@ export default function App() {
             }
             onChangeOnlineMap={(mapId) => socketClient.updateConfig({ mapId })}
             onChangeOnlineDiff={(cpuDifficulty) => socketClient.updateConfig({ cpuDifficulty })}
+            onChangeOnlineMatchTime={(matchTimePresetArg, roundDurationSec) =>
+              socketClient.updateConfig({ matchTimePreset: matchTimePresetArg, roundDurationSec })
+            }
+            onChangeOnlineRunConfig={(cfg) => socketClient.updateConfig(cfg)}
             onStartOnlineMatch={() => socketClient.startMatch()}
             onOnlineRematch={() => socketClient.rematch()}
             onOnlineLobby={() => socketClient.returnToLobby()}

@@ -6,8 +6,12 @@ import {
   GameSelectMode,
   GameSnapshot,
   MapId,
+  MatchTimePreset,
   PlayerInput,
   RomId,
+  RunMode,
+  RunMonsterType,
+  RunStageId,
 } from '../game/types';
 import type { OpenRoomSummary, RoomStatePayload, WireSnapshotPacket } from '../server/roomManager';
 
@@ -29,6 +33,7 @@ class SocketClient {
   private pingTimer: number | null = null;
   private savedSession: { roomCode: string; token: string } | null = null;
   private cachedRules: FusedRules | null = null;
+  private cachedMazeGrid: number[][] | undefined = undefined;
 
   public connect(handlers: Partial<SocketHandlers>): void {
     this.handlers = handlers;
@@ -61,6 +66,7 @@ class SocketClient {
 
     this.socket.on('room:joined', (info: { roomCode: string; slot: 0 | 1; token: string }) => {
       this.cachedRules = null;
+      this.cachedMazeGrid = undefined;
       this.savedSession = { roomCode: info.roomCode, token: info.token };
       try {
         sessionStorage.setItem('rommix_session', JSON.stringify(this.savedSession));
@@ -85,6 +91,7 @@ class SocketClient {
 
     this.socket.on('room:left', () => {
       this.cachedRules = null;
+      this.cachedMazeGrid = undefined;
       this.clearSavedSession();
       this.handlers.onRoomLeft?.();
     });
@@ -97,9 +104,13 @@ class SocketClient {
       if (packet.snapshot.rules) {
         this.cachedRules = packet.snapshot.rules;
       }
+      if (packet.snapshot.mazeGrid) {
+        this.cachedMazeGrid = packet.snapshot.mazeGrid;
+      }
       if (!this.cachedRules) return;
       const fullSnapshot: GameSnapshot = {
         ...packet.snapshot,
+        mazeGrid: packet.snapshot.mazeGrid ?? this.cachedMazeGrid,
         rules: packet.snapshot.rules ?? this.cachedRules,
       };
       this.handlers.onSnapshot?.({
@@ -158,6 +169,7 @@ class SocketClient {
 
   public leaveRoom(): void {
     this.cachedRules = null;
+    this.cachedMazeGrid = undefined;
     this.clearSavedSession();
     this.socket?.emit('room:leave');
   }
@@ -174,6 +186,11 @@ class SocketClient {
     cpuDifficulty?: CpuDifficulty;
     isPublic?: boolean;
     roundsToWin?: number;
+    matchTimePreset?: MatchTimePreset;
+    roundDurationSec?: number;
+    runStageId?: RunStageId;
+    runMonsterType?: RunMonsterType;
+    runMode?: RunMode;
   }): void {
     this.socket?.emit('room:config', cfg);
   }

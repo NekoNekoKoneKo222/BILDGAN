@@ -11,11 +11,15 @@ import {
   GameSelectMode,
   GameSnapshot,
   MapId,
+  MatchTimePreset,
   PlayerInput,
   ROUNDS_TO_WIN,
   ROM_CHANGE_DURATION_SEC,
   RomId,
   RoomPhase,
+  RunMode,
+  RunMonsterType,
+  RunStageId,
   SERVER_DT,
   SERVER_TICK_MS,
 } from '../game/types';
@@ -57,6 +61,11 @@ export interface RoomStatePayload {
   isPublic: boolean;
   isQuickMatch: boolean;
   roundsToWin: number;
+  matchTimePreset: MatchTimePreset;
+  roundDurationSec?: number;
+  runStageId: RunStageId;
+  runMonsterType: RunMonsterType;
+  runMode: RunMode;
   cpuFillEnabled: boolean;
   cpuDifficulty: CpuDifficulty;
   participants: {
@@ -97,6 +106,11 @@ interface RoomInstance {
   isQuickMatch: boolean;
   roundsToWin: number;
   customRoundsOverride: boolean;
+  matchTimePreset: MatchTimePreset;
+  roundDurationSec?: number;
+  runStageId: RunStageId;
+  runMonsterType: RunMonsterType;
+  runMode: RunMode;
   cpuFillEnabled: boolean;
   cpuDifficulty: CpuDifficulty;
   slots: [RoomParticipant | null, RoomParticipant | null];
@@ -113,6 +127,7 @@ interface RoomInstance {
   lastTickMs: number;
   rulesVersion: number;
   lastSentRulesKey: string;
+  lastSentStaticVersion: number;
 }
 
 const VALID_ROM_IDS = new Set<string>(ROM_MODULES.map((r) => r.id));
@@ -232,6 +247,10 @@ export class RoomManager {
         isQuickMatch: true,
         roundsToWin: 1,
         customRoundsOverride: true,
+        matchTimePreset: 'NORMAL',
+        runStageId: 'LABORATORY',
+        runMonsterType: 'CHASER',
+        runMode: 'NORMAL',
         cpuFillEnabled: false,
         cpuDifficulty: 'NORMAL',
         slots: [
@@ -264,6 +283,7 @@ export class RoomManager {
         lastTickMs: Date.now(),
         rulesVersion: 1,
         lastSentRulesKey: '',
+        lastSentStaticVersion: 0,
       };
 
       this.rooms.set(code, room);
@@ -311,6 +331,10 @@ export class RoomManager {
           isQuickMatch: false,
           roundsToWin,
           customRoundsOverride: payload?.roundsToWin !== undefined,
+          matchTimePreset: 'NORMAL',
+          runStageId: 'LABORATORY',
+          runMonsterType: 'CHASER',
+          runMode: 'NORMAL',
           cpuFillEnabled: false,
           cpuDifficulty: 'NORMAL',
           slots: [
@@ -343,6 +367,7 @@ export class RoomManager {
           lastTickMs: Date.now(),
           rulesVersion: 1,
           lastSentRulesKey: '',
+          lastSentStaticVersion: 0,
         };
 
         this.rooms.set(code, room);
@@ -473,6 +498,11 @@ export class RoomManager {
         cpuDifficulty?: CpuDifficulty;
         isPublic?: boolean;
         roundsToWin?: number;
+        matchTimePreset?: MatchTimePreset;
+        roundDurationSec?: number;
+        runStageId?: RunStageId;
+        runMonsterType?: RunMonsterType;
+        runMode?: RunMode;
       }) => {
         const ref = this.socketToRoom.get(socket.id);
         if (!ref) return;
@@ -491,9 +521,18 @@ export class RoomManager {
         if (payload.mapId && MAP_BY_ID[payload.mapId]) {
           room.mapId = payload.mapId;
         }
-        if (payload.cpuDifficulty && ['EASY', 'NORMAL', 'HARD'].includes(payload.cpuDifficulty)) {
+        if (payload.cpuDifficulty && ['EASY', 'NORMAL', 'HARD', 'EXPERT'].includes(payload.cpuDifficulty)) {
           room.cpuDifficulty = payload.cpuDifficulty;
         }
+        if (payload.matchTimePreset && ['QUICK', 'NORMAL', 'LONG', 'CUSTOM'].includes(payload.matchTimePreset)) {
+          room.matchTimePreset = payload.matchTimePreset;
+        }
+        if (typeof payload.roundDurationSec === 'number' && Number.isFinite(payload.roundDurationSec)) {
+          room.roundDurationSec = Math.max(20, Math.min(600, Math.round(payload.roundDurationSec)));
+        }
+        if (payload.runStageId) room.runStageId = payload.runStageId;
+        if (payload.runMonsterType) room.runMonsterType = payload.runMonsterType;
+        if (payload.runMode) room.runMode = payload.runMode;
         if (typeof payload.isPublic === 'boolean') {
           room.isPublic = payload.isPublic;
         }
@@ -677,6 +716,8 @@ export class RoomManager {
         a: Boolean(inp.a),
         b: Boolean(inp.b),
         select: Boolean(inp.select),
+        aimX: typeof inp.aimX === 'number' && Number.isFinite(inp.aimX) ? inp.aimX : undefined,
+        aimY: typeof inp.aimY === 'number' && Number.isFinite(inp.aimY) ? inp.aimY : undefined,
       };
     });
 
@@ -690,6 +731,8 @@ export class RoomManager {
       room.lastWinner = null;
       room.matchWinner = null;
       room.engine = null;
+      room.cpuAi = new CpuController();
+      room.lastSentStaticVersion = 0;
       this.startGameSelectOrRuleSelect(room);
     });
 
@@ -701,6 +744,8 @@ export class RoomManager {
       this.stopRoomLoop(room);
       room.phase = 'LOBBY';
       room.engine = null;
+      room.cpuAi = new CpuController();
+      room.lastSentStaticVersion = 0;
       room.round = 1;
       room.roundsWon = [0, 0];
       room.lastWinner = null;
@@ -848,11 +893,19 @@ export class RoomManager {
     this.broadcastRoomState(room);
   }
 
+  private resolvePresetDuration(room: RoomInstance): number | undefined {
+    if (room.matchTimePreset === 'QUICK') return 35;
+    if (room.matchTimePreset === 'LONG') return 120;
+    if (room.matchTimePreset === 'CUSTOM' && room.roundDurationSec) return room.roundDurationSec;
+    return undefined;
+  }
+
   private beginFusionPhase(room: RoomInstance): void {
     const s0 = room.slots[0]!;
     const s1 = room.slots[1]!;
 
     if (!room.engine) {
+      const dur = this.resolvePresetDuration(room);
       room.engine = new GameEngine({
         gameRomId: room.gameRomId,
         mapId: room.mapId,
@@ -861,11 +914,16 @@ export class RoomManager {
         round: room.round,
         roundsWon: room.roundsWon,
         roundsToWin: room.roundsToWin,
+        roundDurationOverride: dur,
+        matchTimeLeft: dur ? dur * room.roundsToWin + 60 : 360,
         p1Name: s0.name,
         p2Name: s1.name,
         p1Cpu: s0.isCpu,
         p2Cpu: s1.isCpu,
         seed: Date.now() & 0x7fffffff,
+        runStageId: room.runStageId,
+        runMonsterType: room.runMonsterType,
+        runMode: room.runMode,
       });
     } else {
       room.engine.round = room.round;
@@ -874,6 +932,7 @@ export class RoomManager {
     }
 
     room.lastSentRulesKey = '';
+    room.lastSentStaticVersion = 0;
     room.rulesVersion++;
     room.phase = 'FUSION';
     room.phaseTimer = 2.2;
@@ -1037,13 +1096,24 @@ export class RoomManager {
       room.rulesVersion++;
     }
 
-    const { rules, ...compactBody } = full;
+    const staticVer = full.staticVersion ?? 1;
+    const includeStatic = staticVer !== room.lastSentStaticVersion;
+    if (includeStatic) {
+      room.lastSentStaticVersion = staticVer;
+    }
+
+    const { rules, mazeGrid, ...restBody } = full;
+    const snapshotBody: Omit<GameSnapshot, 'rules'> & { rules?: FusedRules } = {
+      ...restBody,
+      ...(includeStatic && mazeGrid ? { mazeGrid } : {}),
+      ...(includeRules ? { rules } : {}),
+    };
     const packet: WireSnapshotPacket = {
-      snapshot: includeRules ? { ...compactBody, rules } : compactBody,
+      snapshot: snapshotBody,
       rulesVersion: room.rulesVersion,
       lastSeq: [room.slots[0]?.lastSeq ?? 0, room.slots[1]?.lastSeq ?? 0],
     };
-    if (includeRules) {
+    if (includeRules || includeStatic) {
       this.io.to(room.code).emit('battle:snapshot', packet);
     } else {
       this.io.to(room.code).volatile.emit('battle:snapshot', packet);
@@ -1093,6 +1163,11 @@ export class RoomManager {
       isPublic: room.isPublic,
       isQuickMatch: room.isQuickMatch,
       roundsToWin: room.roundsToWin,
+      matchTimePreset: room.matchTimePreset,
+      roundDurationSec: room.roundDurationSec,
+      runStageId: room.runStageId,
+      runMonsterType: room.runMonsterType,
+      runMode: room.runMode,
       cpuFillEnabled: room.cpuFillEnabled,
       cpuDifficulty: room.cpuDifficulty,
       participants,

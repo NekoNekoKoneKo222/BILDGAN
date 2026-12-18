@@ -1,6 +1,7 @@
-import { GAME_ROM_MAP } from './gameRoms';
+import { GAME_ROMS, GAME_ROM_MAP } from './gameRoms';
 import { ROM_MAP, ROM_MODULES, SPECIAL_INTERACTIONS, getCanonicalPairKey } from './roms';
-import { ActionId, FusedRules, GameRomId, MONEY_TARGET_POINTS, RomId, RomModule } from './types';
+import { buildRuleAdaptations, evaluateRuleForGame, getHeadlineFusionTitle } from './ruleTransform';
+import { ActionId, FusedRules, GameRomId, MONEY_TARGET_POINTS, RomId, RomModule, VictoryMode } from './types';
 
 const ACTION_ORDER: ActionId[] = [
   'SHOOT',
@@ -18,25 +19,33 @@ const ACTION_ORDER: ActionId[] = [
   'COPY',
 ];
 
-function computeGeneratedTitle(gameId: GameRomId, r1: RomId, r2: RomId, nullified: boolean): string {
-  const game = GAME_ROM_MAP[gameId];
-  const pair = r1 <= r2 ? [r1, r2] : [r2, r1];
-  const key = `${gameId}:${pair[0]}+${pair[1]}`;
-  const namedPresets: Record<string, string> = {
-    'GAME_002:ROM_001+ROM_005': 'REFLECT SHOOTING SKI',
-    'GAME_009:ROM_003+ROM_006': 'BOMB ICE SOCCER',
-    'GAME_004:ROM_003+ROM_009': 'PORTAL BOMB FISHING',
-    'GAME_005:ROM_001+ROM_004': 'SHOOTING FARM',
-    'GAME_007:ROM_001+ROM_016': 'SWAP SHOOTING CLIMB',
-    'GAME_010:ROM_004+ROM_015': 'DESTRUCTION MAZE',
-    'GAME_006:ROM_008+ROM_010': 'GRAVITY CLONE TENNIS',
-  };
-  if (namedPresets[key]) return namedPresets[key];
-  if (nullified) return `PURE ${game.name}`;
-  const n1 = ROM_MAP[pair[0]]?.shortName ?? '';
-  const n2 = ROM_MAP[pair[1]]?.shortName ?? '';
-  if (pair[0] === pair[1]) return `${n1} ${game.name}`;
-  return `${n1} ${n2} ${game.name}`;
+function getDefaultVictoryInfo(gameRomId: GameRomId): { mode: VictoryMode; targetPoints: number } {
+  switch (gameRomId) {
+    case 'GAME_001':
+      return { mode: 'KO', targetPoints: MONEY_TARGET_POINTS };
+    case 'GAME_002':
+    case 'GAME_003':
+    case 'GAME_007':
+    case 'GAME_010':
+    case 'GAME_011':
+    case 'GAME_014':
+    case 'GAME_016':
+    case 'GAME_047':
+      return { mode: 'GOAL', targetPoints: 1 };
+    case 'GAME_006':
+      return { mode: 'POINTS', targetPoints: 5 };
+    case 'GAME_009':
+      return { mode: 'POINTS', targetPoints: 3 };
+    case 'GAME_037':
+      return { mode: 'POINTS', targetPoints: 10 };
+    case 'GAME_042':
+    case 'GAME_046':
+      return { mode: 'SURVIVAL', targetPoints: 1 };
+    case 'GAME_050':
+      return { mode: 'ESCAPE', targetPoints: 1 };
+    default:
+      return { mode: 'SCORE_TIME', targetPoints: 10 };
+  }
 }
 
 export function fuseRoms(
@@ -52,6 +61,7 @@ export function fuseRoms(
 
   // Step 1 & 2: GAME ROM base rules & victory condition (always highest priority!)
   const isBattle = gameRomId === 'GAME_001';
+  const isRun = gameRomId === 'GAME_050';
 
   // Step 3: RULE ROM Nullification (NULL disables ONLY RULE ROMs, NEVER disables GAME ROM!)
   const hasNull = sortedBase[0] === 'ROM_020' || sortedBase[1] === 'ROM_020';
@@ -70,32 +80,30 @@ export function fuseRoms(
   const activeRomIds = Array.from(uniqueActiveSet).sort();
   const activeModules: RomModule[] = activeRomIds.map((id) => ROM_MAP[id]).filter(Boolean);
 
-  const defaultVictoryMode =
-    gameRomId === 'GAME_004' || gameRomId === 'GAME_005' || gameRomId === 'GAME_008'
-      ? 'SCORE_TIME'
-      : gameRomId === 'GAME_002' || gameRomId === 'GAME_003' || gameRomId === 'GAME_007' || gameRomId === 'GAME_010'
-      ? 'GOAL'
-      : gameRomId === 'GAME_006' || gameRomId === 'GAME_009'
-      ? 'POINTS'
-      : 'KO';
+  const defWin = getDefaultVictoryInfo(gameRomId);
 
   const rules: FusedRules = {
     gameRomId,
-    generatedTitle: computeGeneratedTitle(gameRomId, sortedBase[0], sortedBase[1], hasNull),
+    generatedTitle: getHeadlineFusionTitle(gameRomId, sortedBase[0], sortedBase[1], hasNull),
     slot1,
     slot2,
     canonicalPair: sortedBase,
     activeRomIds,
     randomAddedIds: hasNull ? [] : Array.from(new Set(randomAddedIds)).sort(),
     nullified: hasNull,
-    victoryMode: defaultVictoryMode,
+    victoryMode: defWin.mode,
     victoryDescription: gameMod.victoryText,
     basicControlsText: gameMod.controlsText,
     specialControlsText: 'A:RULEアクション / SELECT:切替',
-    disruptionText: isBattle ? '攻撃でHPダメージ' : '攻撃命中: 転倒/減速/作業中断',
-    targetPoints:
-      gameRomId === 'GAME_006' ? 5 : gameRomId === 'GAME_009' ? 3 : MONEY_TARGET_POINTS,
-    maxHp: 3,
+    disruptionText: isBattle
+      ? '攻撃でHPダメージ'
+      : isRun
+      ? 'モンスター迎撃/足止め + ライバル妨害'
+      : gameMod.isTurnBased
+      ? '盤面特殊技で駒・石・手番に干渉'
+      : '攻撃命中: 転倒/減速/作業中断',
+    targetPoints: defWin.targetPoints,
+    maxHp: isRun ? 3 : gameRomId === 'GAME_046' ? 3 : 3,
     maxAmmo: 0,
     ammoRegenSec: 2.0,
     enableGrow: false,
@@ -118,12 +126,14 @@ export function fuseRoms(
     actions: [],
     specialNotes: [],
     summaryLines: [],
+    ruleAdaptations: [],
   };
 
   if (hasNull) {
     rules.actions = ['TACKLE'];
     rules.specialControlsText = 'RULE無効 (基本操作のみ)';
     rules.specialNotes.push(`NULL: RULE ROM無効 / ${gameMod.name}本体ルール維持`);
+    rules.ruleAdaptations = [{ romId: 'ROM_020', compatible: true, effectText: 'RULE ROMを無効化し基本ルールのみで対戦' }];
     rules.summaryLines = [
       `GAME: ${gameMod.name} (${gameMod.victoryText})`,
       'RULE: NULLにより基本ルールのみ',
@@ -143,8 +153,7 @@ export function fuseRoms(
     if (mod.id === 'ROM_014') {
       rules.enableMoneyCoins = true;
     }
-    if (mod.statModifiers?.maxHpOverride !== undefined && isBattle) {
-      // ONE HP only reduces lethal HP in BATTLE; never ends SKI/RACE/etc. in 1 hit!
+    if (mod.statModifiers?.maxHpOverride !== undefined && (isBattle || isRun)) {
       rules.maxHp = Math.min(rules.maxHp, mod.statModifiers.maxHpOverride);
     }
     if (mod.statModifiers?.maxAmmo !== undefined) {
@@ -192,7 +201,6 @@ export function fuseRoms(
       rules.reflectCount = Math.max(rules.reflectCount, mod.attackModifiers.reflectCount);
     }
     if (mod.attackModifiers?.reverseDamageAndHeal && isBattle) {
-      // REVERSE only reverses BATTLE weapon dmg/heal & MONEY coins, never breaks race/goal games
       rules.reverseDamageAndHeal = true;
     } else if (mod.attackModifiers?.reverseDamageAndHeal && mod.id === 'ROM_012' && rules.enableMoneyCoins) {
       rules.reverseDamageAndHeal = true;
@@ -205,7 +213,7 @@ export function fuseRoms(
     }
   }
 
-  // Step 7: Special interactions & Genre-specific notes
+  // Step 7: Special interactions & Unified Genre-specific notes
   for (let i = 0; i < activeRomIds.length; i++) {
     for (let j = i + 1; j < activeRomIds.length; j++) {
       const key = getCanonicalPairKey(activeRomIds[i], activeRomIds[j]);
@@ -215,10 +223,12 @@ export function fuseRoms(
       }
     }
   }
+
+  rules.ruleAdaptations = buildRuleAdaptations(gameRomId, activeRomIds);
   for (const mod of activeModules) {
-    const genreEff = mod.genreEffects[gameRomId];
-    if (genreEff) {
-      rules.specialNotes.push(`${mod.name}: ${genreEff}`);
+    const adapt = evaluateRuleForGame(gameRomId, mod.id);
+    if (adapt.effectText) {
+      rules.specialNotes.push(`${mod.name}: ${adapt.effectText}`);
     }
   }
 
@@ -272,7 +282,7 @@ export function getEligibleRandomRomIds(excludeIds: RomId[]): RomId[] {
 
 export function getTotalCombinationCount(): number {
   const n = ROM_MODULES.length;
-  const g = Object.keys(GAME_ROM_MAP).length;
+  const g = GAME_ROMS.length;
   return g * ((n * (n + 1)) / 2);
 }
 
