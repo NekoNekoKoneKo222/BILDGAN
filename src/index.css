@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'DotGothic16', 'IBM Plex Sans JP', sans-serif;
+    --font-body: 'IBM Plex Sans JP', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #07070b;
+    color: #f4f4f8;
+    font-family: var(--font-body);
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-display);
+}
+
+.font-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Game surface: prevent accidental zoom, text selection, context menu, and scroll on iPad/mobile */
+.game-touch-lock {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Scrollable modal/settings surface */
+.modal-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Subtle CRT scanline overlay (pure CSS, zero layout impact) */
+.scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0px,
+    rgba(255, 255, 255, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 4px
+  );
+  pointer-events: none;
+}
+
+@keyframes glitch-skew {
+  0%, 92%, 100% {
+    transform: translate(0, 0);
+  }
+  93% {
+    transform: translate(-2px, 1px);
+  }
+  95% {
+    transform: translate(2px, -1px);
+  }
+  97% {
+    transform: translate(-1px, 0);
+  }
+}
+
+.glitch-title {
+  animation: glitch-skew 4.5s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glitch-title {
+    animation: none;
+  }
+}
