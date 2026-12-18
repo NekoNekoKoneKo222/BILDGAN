@@ -1,12 +1,14 @@
 services:
   - type: web
-    name: bildgan-fps
-    runtime: node
-    plan: free
-    region: singapore
-    buildCommand: npm install --no-audit --no-fund && npm run check && npm run test && npm run build
-    startCommand: npm start
-    healthCheckPath: /healthz
-    envVars:
-      - key: NODE_ENV
-        value: production
+    name: bug-player
+    runtime: static
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
