@@ -1,6 +1,6 @@
 {
-  "name": "BUG PLAYER v1.0 ― FIRST GLITCH",
-  "description": "MOD・バグ・チートを駆使して理不尽な即死鬼畜ステージを破壊する2D横スクロールアクションゲーム。",
+  "name": "ROM MIX",
+  "description": "2つの仮想ROMカセットを合成してゲームのルールそのものを書き換えるオンライン対戦アクションゲーム。",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

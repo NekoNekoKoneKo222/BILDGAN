@@ -1,23 +1,52 @@
-# BUG PLAYER v1.0 ― FIRST GLITCH
+# ROM MIX
 
-MOD・バグ・チートを駆使して理不尽な即死鬼畜アクションを攻略する2D横スクロールアクションゲームです。外部APIキーやバックエンド不要で動作します。
+2つの仮想ROMカセットを合成することでゲームのルールそのものが変化する、オリジナルの2Dオンライン対戦アクションゲームです。
 
-## ローカル実行
+## 主な特徴
+
+- **仮想携帯ゲーム機UI**: 160×144 ピクセルパーフェクト・4色モノクロ液晶 + タッチ/キーボード対応の本体UI
+- **20種類のROM × 全210通りの合成**: `SHOOTER`, `SWORD`, `BOMB`, `BUILD`, `REFLECT`, `ICE`, `DARK`, `GRAVITY`, `PORTAL`, `CLONE`, `TIME`, `REVERSE`, `GROW`, `MONEY`, `BREAK`, `SWAP`, `LOOP`, `ONE HP`, `RANDOM`, `NULL`
+- **4つのプレイモード**:
+  - `LINK BATTLE`: 6桁ルームコードによるサーバー権威型(30Hz)オンライン対戦 + 再接続対応
+  - `CPU BATTLE`: ルール理解型AIとの対戦 (EASY / NORMAL / HARD)
+  - `LOCAL BATTLE`: 1台のPCで2人同時対戦 (`DARK`時は画面2分割)
+  - `ROM LAB`: 2つのROMを自由に組み合わせて即座に検証できる実験室
+- **敗者ROM交換システム**: ラウンド終了後、負けた側のみ10秒間で自分のROMを入れ替えて対策可能
+
+## 起動手順 (ローカル開発)
 
 ```bash
 npm install
 npm run dev
 ```
 
-## GitHub + Render 公開手順
+ブラウザで `http://localhost:3000` を開いてください。
 
-1. このプロジェクトを GitHub リポジトリへ Push します。
-2. Render にログインし、以下のいずれかで公開します。
-   - **Blueprint (推奨)**: `New +` -> `Blueprint` からリポジトリを選択すると `render.yaml` を使って静的サイトとして自動デプロイされます。
-   - **Static Site (手動)**:
-     - Build Command: `npm install && npm run build`
-     - Publish Directory: `dist`
-     - Rewrite Rule: `/*` -> `/index.html`
-   - **Web Service (Node)**:
-     - Build Command: `npm install && npm run build`
-     - Start Command: `npm start`
+## ビルド & 本番起動
+
+```bash
+npm run build
+npm start
+```
+
+## テスト実行 (全210通りのROM合成 + Socket.IO同期テスト)
+
+```bash
+npm test
+```
+
+## Render への公開
+
+本リポジトリには `render.yaml` が含まれています。Render の Blueprint または Web Service として連携すると、以下の設定でそのまま公開できます。
+
+- **Build Command**: `npm install && npm run build`
+- **Start Command**: `npm start`
+- **Health Check**: `/api/health`
+
+## 操作方法
+
+- **PC (標準)**: 移動 `WASD` / `矢印キー`, Aボタン `Z`, Bボタン `X`, SELECT `Left Shift`, START `Enter`
+- **LOCAL BATTLE (2人対戦)**:
+  - P1: `W/A/S/D` 移動 · `F` (A) · `G` (B) · `R` (SELECT)
+  - P2: `矢印キー` 移動 · `K` (A) · `L` (B) · `Right Shift` (SELECT)
+- **iPad / スマートフォン**: 本体上の仮想十字キー・A/B・START/SELECTがマルチタッチ対応
