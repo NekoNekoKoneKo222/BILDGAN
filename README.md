@@ -1,50 +1,95 @@
-# ROM MIX v2.1 ― GAME COLLECTION UPDATE
+# POSSESSION PANIC
 
-「GAME ROMが目的を決め、RULE ROMが目的を達成する方法を変える。」
+幽霊でアリーナに飛び込み、家電や家具を乗り換えて戦うブラウザゲーム。v1.0 リリース候補。Node.js 24 と WebGL 2 対応ブラウザを使用。
 
-50種類の **GAME ROM (ジャンル・勝利条件)** と 30種類の **RULE ROM (武器・物理・特殊ルール)** を3スロットに合成して遊ぶ、全 **23,250通り** のオンライン／オフライン対戦アクションゲームです。
+![タイトル](docs/screens/title.jpg)
 
-## v2.1 主な新機能とアップデート
+## Windowsで遊ぶ
 
-- **50 GAME ROM × 30 RULE ROM (全23,250通り)**:
-  - **ACTION / CORE (001-010)**: `BATTLE`, `SKI`, `RACE`, `FISHING`, `FARM`, `TENNIS`, `CLIMB`, `MINING`, `SOCCER`, `MAZE`
-  - **SPORTS (011-018)**: `SWIMMING`, `GOLF`, `BASKETBALL`, `HURDLES`, `ARCHERY`, `SKATING`, `BOXING`, `BOWLING`
-  - **WORK & DAILY LIFE (019-028)**: `COOKING`, `DELIVERY`, `CAFE`, `RESCUE`, `CLEANING`, `FACTORY`, `FIREFIGHTER`, `AUCTION`, `LIBRARY`, `PET`
-  - **PUZZLE & BOARD (029-036)**: `BLOCK PUZZLE`, `TETRIS BATTLE`, `CHESS BLITZ`, `REVERSI`, `MEMORY`, `NUMBER GUESS`, `SLIDE PUZZLE`, `CIRCUIT`
-  - **SPECIAL, SURVIVAL & HORROR (037-050)**: `BUTTON`, `SLEEP`, `HIDE AND SEEK`, `PASSWORD`, `BALANCE`, `METEOR`, `CAT`, `TUG OF WAR`, `TERRITORY`, `INFECTION`, `ELEVATOR`, `TRAIN`, `TOWER`, `RUN`
-- **大型ホラー脱出 GAME_050: `RUN ― MONSTER ESCAPE`**:
-  - 見下ろし2D探索迷路。鍵を探し、出口から生還せよ（または全滅前に出口へ近づけ）。
-  - **7ステージ**: `LABORATORY`, `FOREST`, `SCHOOL`, `WAREHOUSE`, `BROKEN_FACTORY`, `INFINITE_CORRIDOR`, `CORRUPTED_WORLD`
-  - **5種モンスター (8状態A*追跡AI)**: `CHASER`, `BREAKER`, `FLYER`, `GLITCH`, `MIMIC`
-  - **6モード**: `NORMAL`, `MUTATION`, `IMMORTAL`, `HUNT`, `ENDLESS`, `PLAYER_MONSTER`
-  - **RULE ROM連携**: 銃撃・近接・爆弾・氷結・ポータル・罠・複製（クローン上限3体）などでモンスターを迎撃／撹乱可能。
-- **GAME ROM LIBRARY & FUSION LAB**:
-  - 検索・9カテゴリフィルタ・お気に入り/最近/未プレイ抽出・160×144ライブプレビュー・対応RULE一覧を搭載。
-  - FUSION LABは速度変更・HP変更・判定表示・モンスターA*経路可視化に対応（オフライン専用）。
-- **対戦カスタム強化**:
-  - CPU難易度 **EXPERT** 追加、試合時間プリセット（`QUICK 35s` / `NORMAL 60s` / `LONG 120s` / `CUSTOM`）、SHOOTER照準方式4種（移動方向／自動照準／画面クリック／タッチ方向）に対応。
+1. ZIPの場合は展開し、Node.js 24 を導入して PLAY.cmd をダブルクリック。初回の依存導入にはネット接続が必要。コンソールを開いたままにする。
+2. PCでは http://127.0.0.1:4174/ を開く。iPadでは同じWi-Fiから、コンソールに出たPCのLANアドレスを開く。例は http://192.168.1.10:4174/ 。信頼できるプライベートネットワーク内で使う。PCのファイアウォールやWi-Fiの端末間分離で接続できない場合がある。
+3. まずはタイトルの「チュートリアル」か、PLAY → QUICK PLAY。初期設定はCPU補充ありの3対3。練習は設定の SKIP から終了できる。Ctrl+C でサーバー停止。
 
-## 起動手順 (ローカル開発)
+通常の npm start は PORT の指定がない場合4173を使用。PLAY.cmd は別ポート4174を使う。別ポートではブラウザ側の名前・ゲストID・設定も別になる。PC限定の試遊とLANの対戦は別サーバーなので、同じ試合に入る全員が同じLANサーバーを選ぶこと。
 
-```bash
-npm install
+## 対戦する
+
+- ロビーで名前、マップ、モード、CPU難易度、人数を選択。「招待ルームを作成」で左上に8桁コードが出る。友達はロビー下の ROOM CODE に入力して JOIN。◉ は観戦。コードをタップすると招待URLをコピー。LANのHTTPではクリップボードが制限される場合があるので、手入力可能。
+- CPU ON はすぐ始まり、参加者がCPU枠を交代で使う。CPU OFF は定員まで待機し、開始後の切断はCPUが代行。同じブラウザから同じコードで復帰。全員退出後は約30秒で消滅。別プレイヤーとして試すには別ブラウザプロファイルを使う。
+- SOUL COLLECT は10個を10秒保持。LAST GHOST は最大10人、縮小する結界で最後の1人になる。HAUNTED HEIST は敵の宝箱を破壊。POSSESSION ZONE は中央を単独チームで占領し100%を目指す。通常180秒上限で、決着すれば早く終わる。時間切れ時は所持数、生存者HP、宝箱HP、占領率を比較。同点は引き分け。
+- リザルトの REMATCH は同条件で新たにマッチング。招待戦は新コードを共有する。
+
+![試合](docs/screens/match.jpg)
+
+## 操作
+
+|行動|PC|タッチ|
+|---|---|---|
+|移動|WASD|左スティック|
+|照準・通常攻撃|マウス・左長押し|右スティック。設定で離した時に発射|
+|特殊技・回避|右クリック・Space|SP・»|
+|憑依・解除|E・Q|憑依・解除|
+|候補切替|T または候補ボタン|下部の候補をタップ|
+|必殺|物体で100%時にR|%ボタン|
+|戦績・設定|Tab・Esc|上部のスコア・歯車|
+
+3.5m以内の金色の輪が候補。別の物体へ直接憑依できる。解除直後は再憑依に短い待ち時間がある。自動照準は初期ON。手動で狙う場合は設定でOFF。設定を開いても試合は進行する。
+
+![タブレット相当](docs/screens/tablet.jpg)
+
+## 開発
+
+プロジェクトルートで実行。
+
+```sh
+npm ci
 npm run dev
-```
-
-ブラウザで `http://localhost:3000` を開いてください。
-
-## ビルド・本番起動・テスト
-
-```bash
+npm run check
 npm run build
 npm start
-npm test
 ```
 
-## Render への公開
+devとstartは同時に同一ポートで起動しない。開発時はViteミドルウェア、本番時は apps/client/dist を配信。ビルド後にサーバーを停止してからテスト可能。
 
-`render.yaml` 同梱済み。Render Web Service 設定:
+```sh
+npm test
+npm run e2e
+npm run load
+npm run traffic
+```
 
-- **Build Command**: `npm install && npm run build`
-- **Start Command**: `npm start`
-- **Health Check**: `/api/health`
+E2EはWindowsのEdgeをヘッドレスで使用。他OSではPlaywright Chromiumを用意。テスト用ポート4198は空けておく。長期測定の再現はPowerShellで次を実行。
+
+```powershell
+$env:ROUNDS = '125'
+node --expose-gc --import tsx tests/load.ts
+```
+
+- packages/shared/src/data.ts に全30物体のHP、速度、威力、射程、通常待機tick、特殊待機秒、技定義、幽霊とマップ定数。
+- apps/server/src/game.ts にRapier、当たり判定、技、憑依、CPU経路探索、モード判定。index.ts はFastify、WebSocket、SQLite。入力のみ受け付け、クライアントのHPや成績は採用しない。1024バイト上限、毎秒65メッセージ上限、連番検証。15Hzで変更したトップレベル項目を配信。
+- apps/client/src の main.tsx はReact、Zustand、ロビー、通信・操作、HUD、Web Audio効果音。models.ts は手続き生成メッシュ。view.tsx はReact Three Fiber、追従カメラ、補間、未確認入力による簡易予測、インスタンス描画。画像テクスチャを使わず頂点カラーを使用。BGMはSoundで生成した32秒のオリジナル曲をMP3で同梱。
+- 名前、設定、練習進捗、ゲスト用トークン、成績キャッシュをlocalStorageに保存。戦績の正本はサーバーの stats.sqlite。ゲストトークンは他人に渡さないこと。ブラウザデータ削除後の復旧機能はない。
+
+## Render
+
+このフォルダをルートにしたGitHubリポジトリを想定。render.yaml をBlueprintで読み込む構成。Webサービス1インスタンスで静的ファイルと /ws を同一オリジンで提供し、/health で確認。PORT、HOST、DB_PATH を環境変数で変更できる。リポジトリへの送信や公開は未実施。付属設定のSQLiteは再配備で消える可能性がある。永続化には永続ディスク上のDB_PATHか外部DBへの変更が必要。ルームはメモリ内で、複数インスタンス間の同期には未対応。インターネット公開前にHTTPS、入室制御、監視、バックアップを確認する。
+
+## 測定・既知の問題
+
+|測定|ローカル結果|
+|---|---|
+|型検査・本番ビルド|成功。JS約1.18MB、gzip約328KB。Viteのサイズ警告あり|
+|Vitest|42件成功。全30物体の各技発動、争奪、破壊、同時必殺、勝敗、練習、6接続、2切断復帰、重複・不正入力など|
+|遅延|送信を150ms遅らせ、5回に1回入力を破棄。実回線のTCP損失とは異なる|
+|Playwright|PC 1280×720とタッチ1024×768で成功。最終の短時間サンプルは57 / 60 FPS。実機の持続性能は未測定|
+|CPU125試合|288,571 tick、ゲーム内約160.3分。平均0.139ms/tick。各試合後GCでJSヒープは最初と最後が約17MB、RSSは211→175MB。長期リークがないことまでは保証しない|
+|6部屋36接続、10秒|最低約30Hz、配信平均15.02回/秒、1接続あたり受信約55.3KB/秒。LAN外は未測定|
+
+詳しいログは docs/vitest.txt、docs/cpu-125.txt、docs/traffic.txt。負荷ログの各列は試合番号、モード番号、tick、勝者、合計キル、合計憑依数、RSSとJSヒープの概算MiB。
+
+- 実機iPadのSafari・Chrome、外部回線での6人対戦、Render上の動作は未確認。
+- マップは共通サイズと地形パーツを用いた簡略表現。個室や店舗の細かな内装、技ごとの演出・音色、敵味方の連携、物体相性、英語表記には改善余地がある。一部の技は共通の範囲効果、弾や状態異常を再利用。CPU戦では早期決着も多く、対人バランスは未確定。
+- テストは発動と代表的な効果を検証。全技の数値、全組み合わせ、個別の視覚演出までは網羅していない。再接続は同じサーバープロセスとゲストIDが必要。プロフィールは最後に接続した時点のキャッシュ。
+- 初期ロード後にモデルを必要に応じて生成。距離による非表示、粒子数制限、負荷時の解像度低下を使用。多段階LODや全弾の物理ボディのプールは未実装。入力予測は表示位置を補正する方式で、クライアントで全物理を巻き戻す方式ではない。
+
+進捗と次回の検証手順は [PROGRESS](docs/PROGRESS.md) と [QA](docs/QA.md) に記録。

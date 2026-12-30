@@ -1,0 +1,10 @@
+
+> possession-panic@1.0.0 traffic
+> tsx tests/traffic.ts
+
+{
+  clients: 36,
+  minHz: 29.998705855829385,
+  fps: 15.016018875612374,
+  kBps: 55.27009898126329
+}

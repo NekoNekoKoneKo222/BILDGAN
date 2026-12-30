@@ -1,0 +1,13 @@
+
+> possession-panic@1.0.0 test
+> vitest run
+
+
+ RUN  v5.1.2 C:/Users/akiot/Documents/ChatGPT/ミニゲーム開発/possession-panic
+
+
+ Test Files  2 passed (2)
+      Tests  42 passed (42)
+   Start at  21:24:25
+   Duration  4.65s (tests 92%, import 5%, transform 3%)
+
