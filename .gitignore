@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.dat
+*.log
+*.sqlite*
+audio-source/
+.env*
+*.pem
+*.key
+__pycache__/

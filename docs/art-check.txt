@@ -1,0 +1,20 @@
+
+> possession-panic@1.0.0 art
+> tsx tests/art-browser.ts
+
+Viewer [
+  'Idle',    'Attack',
+  'Special', 'Ultimate',
+  'Possess', 'Break',
+  'Release', 'Hit',
+  'Move',    'Victory',
+  'Defeat'
+]
+Match clips [
+  'Idle',    'Move',
+  'Possess', 'Attack',
+  'Special', 'Ultimate',
+  'Hit',     'Release',
+  'Break',   'Victory',
+  'Defeat'
+]

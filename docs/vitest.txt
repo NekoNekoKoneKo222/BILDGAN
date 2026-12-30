@@ -1,0 +1,17 @@
+
+> possession-panic@1.0.0 test
+> vitest run
+
+
+ RUN  v5.1.2 project
+
+(node:23568) [THREE_CJS_DEPRECATED] DeprecationWarning: `require("three")` is deprecated and will be removed.
+Replace `const THREE = require("three")` with `import * as THREE from "three"`.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ Test Files  3 passed (3)
+      Tests  83 passed (83)
+   Start at  18:39:13
+   Duration  8.08s (tests 89%, import 6%, transform 5%)
+
+

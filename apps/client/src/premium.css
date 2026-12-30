@@ -1,0 +1,421 @@
+.atelier aside.sheet {
+  grid-column: 1/3;
+  grid-row: 2/4;
+  position: relative;
+  z-index: 4;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  background: #191333;
+  align-content: start;
+  gap: 3px;
+}
+.atelier .sheet button {
+  background: radial-gradient(#453879, #261e48);
+  font-size: 12px;
+  border: 1px solid #5c4990;
+}
+.atelier .sheet img {
+  height: clamp(74px, 10.8vh, 160px);
+}
+.atelier aside.sheet button:nth-child(n + 35) {
+  grid-column: span 2;
+}
+.atelier aside.sheet ~ * {
+  display: none;
+}
+.result.complete {
+  position: relative;
+  overflow: auto;
+}
+.podium {
+  width: 30%;
+  height: clamp(100px, 18vh, 200px);
+  float: left;
+  background: radial-gradient(#6952bb9c, transparent 70%);
+}
+.champion {
+  padding-top: 12px;
+}
+.complete table {
+  clear: both;
+}
+.celebrate .result {
+  border-color: #ffbd42;
+  background: radial-gradient(circle at 17% 20%, #573877, #27194f 50%, #141028);
+}
+.celebrate .overlay {
+  background: radial-gradient(#ffca6640, transparent 70%), #160f2cca;
+}
+.celebrate .overlay:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 40% 45%, #ffcb42 0 3px, transparent 4px) 0
+      0/113px 159px,
+    radial-gradient(ellipse at 74% 60%, cyan 0 2px, transparent 4px) 0 0/195px
+      177px,
+    radial-gradient(ellipse at 12% 30%, #ff5987 0 2px, transparent 3px) 0
+      0/155px 214px;
+  animation: shower 5s linear infinite;
+}
+@keyframes shower {
+  to {
+    background-position:
+      24px 477px,
+      -65px 531px,
+      15px 642px;
+  }
+}
+.modecards .sel {
+  box-shadow: 0 4px #178590;
+}
+.game .status small {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.76em;
+  letter-spacing: 0.06em;
+}
+.glyph {
+  width: 1.22em;
+  height: 1.22em;
+  vertical-align: middle;
+  display: inline-block;
+  flex: none;
+}
+.wordmark {
+  width: 100%;
+  margin: 0.3em 0 0.65em;
+  filter: drop-shadow(0 0.45rem 0.12rem #130d3299);
+}
+.menu .primary .glyph {
+  fill: currentColor;
+  width: 0.83em;
+  margin-right: 0.2em;
+}
+.links .glyph,
+.version .glyph {
+  color: #50eafb;
+  margin-right: 0.25em;
+  vertical-align: -0.25em;
+}
+.links button {
+  background: linear-gradient(#473777, #322556);
+  border-color: #7a62ad;
+  letter-spacing: 0.01em;
+}
+.links button:hover {
+  border-color: #73f9ff;
+}
+.version {
+  font-size: clamp(10px, 1.5vmin, 15px);
+  text-decoration: none;
+  background: #181436;
+  border: 1px solid #8f6cb7;
+  padding: 0.75em 1em;
+  border-radius: 2em;
+}
+.version:hover {
+  color: cyan;
+}
+.hero:before {
+  background:
+    radial-gradient(circle, transparent 60%, #b38bff33 61%, transparent 66%),
+    repeating-conic-gradient(#bd93ff29 0deg 8deg, transparent 8deg 16deg),
+    radial-gradient(#f875ed66, #6329b888 64%, transparent 67%);
+}
+.portrait {
+  display: inline-block;
+  object-fit: contain;
+  height: 2.5em;
+  width: 2.5em;
+  vertical-align: middle;
+  filter: drop-shadow(0 2px 1px #140f3299);
+}
+.list button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: flex-start;
+  padding: 0.2em;
+  min-height: 3.55em;
+  white-space: nowrap;
+  margin: 3px;
+  font-size: clamp(10px, 1.46vmin, 15px);
+  border-radius: 10px;
+}
+.list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cols:has(.list) {
+  grid-template-columns: 0.85fr 1.15fr;
+}
+.modecards {
+  display: flex;
+  justify-content: center;
+  margin: 5px 0;
+}
+.modecards button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  gap: 5px;
+  font-size: clamp(9px, 1.23vmin, 13px);
+  line-height: 1.12;
+  padding: 0.65em 0.45em;
+  margin: 3px;
+}
+.modecards .glyph {
+  font-size: 1.56em;
+  color: #ffcf63;
+}
+.modecards .sel {
+  color: #7dfbf6;
+  background: #19466a;
+}
+.mapcard {
+  height: clamp(68px, 14vh, 168px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(120deg, #130e2c, #3a235a);
+  border: 1px solid #685493;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.mapcard img {
+  width: 58%;
+  height: 124%;
+}
+.mapcard .radar {
+  width: 32%;
+  max-height: 90%;
+}
+.panel:has(.modecards) p {
+  margin: 4px;
+}
+.status .portrait {
+  width: 2em;
+  height: 2em;
+  margin-right: 0.25em;
+}
+progress {
+  appearance: none;
+  overflow: hidden;
+  background: #100a24;
+  border: 1px solid #100f20;
+  border-radius: 12px;
+  margin: 2px 0;
+  height: 10px;
+}
+progress::-webkit-progress-bar {
+  background: #100a24;
+}
+progress::-webkit-progress-value {
+  background: linear-gradient(#89ffe3, #21cc99);
+  border-radius: 9px;
+}
+progress + progress::-webkit-progress-value {
+  background: repeating-linear-gradient(
+    110deg,
+    #fed951 0 10px,
+    #fa9236 10px 14px
+  );
+}
+.b {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: min(2.4vmin, 20px);
+  font-weight: bold;
+  line-height: 1.12;
+  box-shadow:
+    inset 0 4px 0 #ffffff3d,
+    inset 0 -4px 1px #15113866,
+    0 4px 8px #10082188;
+}
+.b .glyph {
+  width: 1.48em;
+  height: 1.48em;
+}
+.b3 .glyph {
+  color: #fff0ac;
+}
+.champion {
+  color: #ffd563;
+  font-style: italic;
+  font-size: 1.3em;
+}
+.champion .portrait {
+  width: 4.2em;
+  height: 4.2em;
+}
+.result tr:nth-child(odd) {
+  background: #8470fc1c;
+}
+.result tr:first-child td {
+  box-shadow:
+    inset 0 1px #ffc352,
+    inset 0 -1px #ffc352;
+}
+.result h2 {
+  font-size: 6vmin;
+  letter-spacing: 0.1em;
+  text-shadow: 0 4px #ac492d;
+}
+.atelier {
+  height: 100dvh;
+  width: 100vw;
+  display: grid;
+  grid-template-columns: min(36vw, 460px) 1fr;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: radial-gradient(circle at 69% 44%, #543b98, #181333 58%);
+}
+.atelier header,
+.atelier footer {
+  padding: 10px 2vw;
+  background: #130f29bb;
+}
+.atelier header {
+  grid-column: 1/3;
+  letter-spacing: 0.14em;
+}
+.atelier header a {
+  color: #60f7ed;
+  text-decoration: none;
+}
+.atelier aside {
+  overflow-y: auto;
+  grid-row: 2/4;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-content: start;
+  padding: 8px;
+  scrollbar-color: #886adf #171332;
+}
+.atelier aside button {
+  font-size: clamp(10px, 1.4vmin, 14px);
+  padding: 4px;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+}
+.atelier aside img {
+  width: 100%;
+  height: clamp(48px, 9vmin, 102px);
+}
+.stage {
+  position: relative;
+  touch-action: none;
+  cursor: grab;
+  min-height: 0;
+  min-width: 0;
+}
+.stage h2 {
+  position: absolute;
+  top: 4px;
+  left: 12px;
+  z-index: 1;
+  pointer-events: none;
+}
+.atelier footer {
+  text-align: center;
+}
+.atelier footer button {
+  font-size: clamp(10px, 1.55vmin, 16px);
+  padding: 0.55em 0.77em;
+}
+.atelier footer > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.atelier footer label {
+  display: inline-flex;
+  gap: 5px;
+}
+.atelier input[type="range"] {
+  width: 10vw;
+}
+.atelier .sel {
+  background: #473f83;
+  border-color: #59f4ff;
+}
+@media (max-width: 940px) {
+  .list button {
+    font-size: 10px;
+  }
+  .atelier aside {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (orientation: portrait) {
+  .cols:has(.list) {
+    grid-template-columns: 1fr;
+  }
+  .atelier aside {
+    grid-template-columns: 1fr;
+  }
+  .atelier header {
+    font-size: 11px;
+  }
+  .atelier footer {
+    grid-column: 1/3;
+  }
+  .atelier aside {
+    grid-row: 2;
+  }
+  .version {
+    bottom: 5px;
+  }
+  .atelier footer label {
+    font-size: 10px;
+  }
+}
+.top time {
+  margin-left: 1em;
+  padding-left: 1em;
+  border-left: 1px solid #9286aa;
+  color: #ffdd68;
+  font-variant-numeric: tabular-nums;
+}
+.team > div {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  background: #17112ba3;
+  border-radius: 2em;
+  margin-bottom: 3px;
+  padding: 1px 8px 1px 2px;
+}
+.team .portrait {
+  width: 1.78em;
+  height: 1.78em;
+}
+.top small {
+  background: #191431b8;
+  border-radius: 1em;
+  padding: 4px 9px;
+}
+.ready {
+  margin: 0 0.55em;
+  color: #8dffe4;
+}
+.guide:not(:empty) {
+  background: #140b2ca6;
+  border-radius: 2em;
+  padding: 0.32em 1em;
+}
+.guide {
+  top: 12%;
+}
+.b0,
+.b1,
+.b2,
+.b3,
+.b4 {
+  font-size: min(2.32vmin, 20px);
+}

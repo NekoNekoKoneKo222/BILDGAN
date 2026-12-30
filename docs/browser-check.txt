@@ -1,0 +1,8 @@
+
+> possession-panic@1.0.0 e2e
+> tsx tests/browser.ts
+
+FPS sample 4 ms 59 FPS
+Passed desktop 119
+FPS sample 10 ms 55 FPS
+Passed tablet 92
